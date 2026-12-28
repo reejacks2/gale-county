@@ -1669,17 +1669,17 @@ float bx(vec2 f,vec2 lo,vec2 hi,vec2 fw){vec2 a=smoothstep(lo-fw,lo+fw,f)*(1.-sm
       };
       [..."GALE"].forEach((c, k) => {
         const lx = -92,
-          lz = -150 - k * 27 + 0;
+          lz = -245.4 + k * 27; // read left to right from the city
         letters[c].forEach((row, r) =>
           [...row].forEach((b, q) => {
             if (b === "1") {
-              const z = lz - q * 3.6,
+              const z = lz + q * 3.6,
                 x = lx,
                 gy = M.terr(x, z);
               g.push(
                 box(
                   x,
-                  Math.max(...[0, 1, 2, 3, 4].map((t) => M.terr(x, lz - t * 3.6))) + 2 + (5 - r) * 3.7,
+                  Math.max(...[0, 1, 2, 3, 4].map((t) => M.terr(x, lz + t * 3.6))) + 2 + (5 - r) * 3.7,
                   z,
                   1,
                   3.7,
