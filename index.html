@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+    <title>Gale County</title>
+    <meta
+      name="description"
+      content="An open-world 3D driving and exploration game that runs in the browser. Drive, fly, sail and parachute around an original coastal county, with traffic, storms, radio and eight story missions."
+    />
+    <meta name="theme-color" content="#17121f" />
+    <link rel="stylesheet" href="vendor/fonts/fonts.css" />
+    <style>
+      /* Set like highway signs: Barlow, sign green, reflective white. One palette in both themes; the world supplies the light. */
+      :root {
+        color-scheme: dark;
+        --sign: #0c5a3d;
+        --sign2: #0a4a33;
+        --ink: #fbf6ec;
+        --ink2: #d5cede;
+        --night: #17121f;
+        --glass: #17121fcc;
+        --gold: #ffc72c;
+        --rose: #ff5c72;
+        --teal: #4fe0c0;
+        --line: #ffffff2e;
+        --disp: "Big Shoulders Display", "Barlow Condensed", Impact, sans-serif;
+        --cond: "Barlow Condensed", "Arial Narrow", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: var(--night);
+        overscroll-behavior: none;
+      }
+      #app {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        transform-origin: 0 0;
+        color: var(--ink);
+        font:
+          500 16px/1.35 Barlow,
+          "Helvetica Neue",
+          Arial,
+          sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        touch-action: none;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        touch-action: none;
+      }
+      :focus-visible {
+        outline: 3px solid var(--gold);
+        outline-offset: 2px;
+      }
+      h1,
+      h2,
+      p,
+      ul {
+        margin: 0;
+        padding: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      a {
+        color: inherit;
+      }
+      #gl,
+      #fx {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #fx {
+        touch-action: none;
+      }
+      #hud {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #hud > * {
+        position: absolute;
+      }
+      #hud button {
+        pointer-events: auto;
+      }
+      #mmb {
+        left: 0.8em;
+        top: 0.7em;
+        width: 7.6em;
+        height: 7.6em;
+        border: 0;
+        background: none;
+        padding: 0;
+        border-radius: 50%;
+        filter: drop-shadow(0 0.2em 0.5em #0008);
+      }
+      #mm {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #ar {
+        left: 0.55em;
+        top: 4.95em;
+        font: 800 1.75em/1 var(--disp);
+        text-shadow: 0 0.06em 0.5em #000a;
+        opacity: 0;
+        transition: opacity 0.5s;
+        white-space: nowrap;
+      }
+      #ar.on {
+        opacity: 1;
+      }
+      #obj {
+        left: 50%;
+        top: 0.7em;
+        transform: translateX(-50%);
+        background: var(--sign);
+        border: 0.14em solid var(--ink);
+        outline: 0.16em solid var(--sign);
+        border-radius: 0.6em;
+        padding: 0.3em 1em 0.36em;
+        text-align: center;
+        max-width: 44%;
+        font: 700 1.15em/1.15 var(--cond);
+        text-wrap: balance;
+        box-shadow: 0 0.3em 1em #0006;
+      }
+      #os {
+        display: block;
+        font-weight: 600;
+        font-size: 0.94em;
+        color: #d8f5e6;
+        white-space: pre;
+      }
+      #me {
+        left: 50%;
+        top: 5em;
+        transform: translateX(-50%);
+        width: 13em;
+        background: var(--glass);
+        border-radius: 0.6em;
+        padding: 0.25em 0.7em 0.45em;
+        font: 600 0.98em/1.2 var(--cond);
+      }
+      .tr {
+        height: 0.42em;
+        border-radius: 0.2em;
+        background: #ffffff26;
+        overflow: hidden;
+        margin-top: 0.15em;
+      }
+      .tr i {
+        display: block;
+        height: 100%;
+        width: 0;
+        background: var(--teal);
+        border-radius: 0.2em;
+      }
+      .tl {
+        right: 0.8em;
+        top: 0.7em;
+        display: grid;
+        justify-items: end;
+        gap: 0.25em;
+      }
+      .tl .r {
+        display: flex;
+        gap: 0.45em;
+        align-items: center;
+      }
+      .ic {
+        width: 2.9em;
+        height: 2.9em;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: 50%;
+        border: 0;
+        background: var(--glass);
+        display: grid;
+        place-items: center;
+        padding: 0;
+      }
+      .ic svg {
+        width: 1.35em;
+        height: 1.35em;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #cash {
+        font: 700 1.5em/1 var(--cond);
+        color: var(--gold);
+        text-shadow: 0 0.05em 0.35em #000c;
+        font-variant-numeric: tabular-nums;
+      }
+      #ck {
+        font: 600 1.05em/1 var(--cond);
+        text-shadow: 0 0 0.4em #000;
+      }
+      #heat {
+        display: flex;
+        gap: 0.2em;
+        height: 1.2em;
+        opacity: 0;
+        transition: opacity 0.3s;
+      }
+      #heat.on {
+        opacity: 1;
+      }
+      #heat i {
+        width: 1.1em;
+        height: 1.1em;
+        background: #ffffff38;
+        clip-path: polygon(50% 0, 100% 28%, 100% 62%, 50% 100%, 0 62%, 0 28%);
+      }
+      #heat .x {
+        background: linear-gradient(90deg, #ff4d5e 50%, #5f8dff 50%);
+        animation: bl 0.5s steps(2) infinite;
+      }
+      #heat.ev .x {
+        animation: bl 1.1s steps(2) infinite;
+        opacity: 0.6;
+      }
+      @keyframes bl {
+        50% {
+          filter: hue-rotate(90deg) brightness(1.5);
+        }
+      }
+      #toast {
+        left: 50%;
+        top: 27%;
+        transform: translate(-50%, -0.5em);
+        opacity: 0;
+        transition: 0.25s;
+        font: 700 1.45em/1.2 var(--cond);
+        text-align: center;
+        text-shadow:
+          0 0.06em 0.5em #000,
+          0 0 0.2em #000;
+        white-space: nowrap;
+      }
+      #toast.on {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+      #toast.gold {
+        color: var(--gold);
+      }
+      #toast.rose {
+        color: #ff93a2;
+      }
+      #toast.teal {
+        color: var(--teal);
+      }
+      #sign {
+        left: 50%;
+        top: 32%;
+        transform: translate(-50%, -1em) scale(0.94);
+        opacity: 0;
+        transition: 0.35s cubic-bezier(0.2, 1.2, 0.4, 1);
+        background: var(--sign);
+        border: 0.22em solid var(--ink);
+        outline: 0.26em solid var(--sign);
+        border-radius: 1em;
+        padding: 0.7em 1.8em 0.8em;
+        text-align: center;
+        max-width: 74%;
+        box-shadow: 0 1em 3em #000a;
+      }
+      #sign.on {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+      #sign b {
+        display: block;
+        font: 900 3.1em/0.95 var(--disp);
+      }
+      #sign span {
+        font: 600 1.25em/1.3 var(--cond);
+        color: #d8f5e6;
+      }
+      #bigt {
+        left: 50%;
+        top: 34%;
+        transform: translate(-50%, -50%);
+        font: 900 7em/1 var(--disp);
+        color: var(--gold);
+        opacity: 0;
+        text-shadow: 0 0.04em 0.3em #000b;
+      }
+      #bigt.on {
+        animation: pop 0.9s;
+      }
+      @keyframes pop {
+        0% {
+          opacity: 0;
+          transform: translate(-50%, -50%) scale(1.8);
+        }
+        20%,
+        70% {
+          opacity: 1;
+          transform: translate(-50%, -50%);
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+      #sub {
+        left: 50%;
+        bottom: 1em;
+        transform: translateX(-50%);
+        max-width: min(36em, 52%);
+        text-align: center;
+        font-size: 1.06em;
+        line-height: 1.35;
+        background: #0f0b16cf;
+        border-radius: 0.6em;
+        padding: 0.4em 0.9em;
+        opacity: 0;
+        transition: opacity 0.2s;
+        text-wrap: balance;
+      }
+      #sub.on {
+        opacity: 1;
+      }
+      #sub b {
+        color: var(--gold);
+        font-weight: 600;
+        margin-right: 0.2em;
+      }
+      .bu {
+        left: 50%;
+        bottom: 5.2em;
+        transform: translateX(-50%);
+        width: 12em;
+        text-align: center;
+        font: 700 1.1em var(--cond);
+        text-shadow: 0 0 0.4em #000;
+      }
+      .bu .tr i {
+        background: var(--rose);
+      }
+      #spd {
+        right: 1.1em;
+        bottom: 1em;
+        font: 600 1em/1 var(--cond);
+        text-align: right;
+        text-shadow: 0 0 0.4em #000;
+      }
+      #spd b {
+        display: block;
+        font: 800 2.8em/0.9 var(--disp);
+        font-variant-numeric: tabular-nums;
+      }
+      #act {
+        left: 50%;
+        bottom: 5.4em;
+        transform: translateX(-50%);
+        min-height: max(2.9em, 44px);
+        border: 0;
+        border-radius: 1.5em;
+        padding: 0 1.3em 0 0.9em;
+        font-weight: 600;
+        color: #1b1204;
+        white-space: nowrap;
+        background: linear-gradient(90deg, #fff calc(var(--h, 0) * 100%), var(--gold) 0);
+        box-shadow: 0 0.3em 1em #0007;
+      }
+      #act.dim {
+        background: var(--glass);
+        color: var(--ink);
+      }
+      #act kbd {
+        font: 700 0.95em var(--cond);
+        border: 0.12em solid currentColor;
+        border-radius: 0.3em;
+        padding: 0 0.4em;
+        margin-right: 0.55em;
+      }
+      .pad {
+        right: 1em;
+        bottom: 1em;
+        display: none;
+      }
+      .touch .pad {
+        display: block;
+        width: 17em;
+        height: 10.5em;
+      }
+      .pad button {
+        position: absolute;
+        border: 0;
+        border-radius: 50%;
+        background: #17121fb8;
+        box-shadow: inset 0 0 0 0.14em #ffffff55;
+        font: 700 1.05em/1 var(--cond);
+        display: none;
+        place-items: center;
+      }
+      .pad .dn {
+        background: #ffffff59;
+      }
+      .pad .L {
+        width: 5.6em;
+        height: 5.6em;
+        right: 0;
+        bottom: 0;
+        background: #0c5a3dcc;
+      }
+      .pad .M {
+        width: 4.5em;
+        height: 4.5em;
+      }
+      .pad .p1 {
+        right: 6.2em;
+        bottom: 0;
+      }
+      .pad .p2 {
+        right: 3.7em;
+        bottom: 5.7em;
+      }
+      .pad .p3 {
+        right: 11em;
+        bottom: 0;
+        width: 4em;
+        height: 4em;
+      }
+      [data-md="car"] .c,
+      [data-md="foot"] .f,
+      [data-md="heli"] .h,
+      [data-md="boat"] .b {
+        display: grid !important;
+      }
+      .touch #spd {
+        right: auto;
+        left: 50%;
+        transform: translateX(-50%);
+        bottom: 0.8em;
+        text-align: center;
+      }
+      .touch #spd b {
+        font-size: 2.2em;
+        display: inline;
+        margin-right: 0.12em;
+      }
+      .touch #sub {
+        bottom: 3.6em;
+        max-width: 46%;
+      }
+      .touch #act {
+        left: auto;
+        right: 1em;
+        transform: none;
+        bottom: 12em;
+      }
+      .touch[data-md="foot"] #act {
+        bottom: 7.4em;
+      }
+      .touch #act kbd {
+        display: none;
+      }
+      .touch #act {
+        padding: 0 1.2em;
+      }
+      #stick {
+        width: 8.4em;
+        height: 8.4em;
+        margin: -4.2em 0 0 -4.2em;
+        border-radius: 50%;
+        background: #17121f66;
+        box-shadow: inset 0 0 0 0.14em #ffffff44;
+        display: none;
+        place-items: center;
+      }
+      #stick.on {
+        display: grid;
+      }
+      #knob {
+        width: 3.6em;
+        height: 3.6em;
+        border-radius: 50%;
+        background: #fffffff0;
+      }
+      .carb {
+        display: none;
+      }
+      [data-md="car"] .carb {
+        display: grid;
+      }
+      #screen {
+        position: absolute;
+        inset: 0;
+        overflow: auto;
+        touch-action: pan-x pan-y;
+        display: grid;
+        padding: 1.2em 1.8em;
+      }
+      #screen button {
+        touch-action: manipulation;
+      }
+      #screen.solid {
+        background: #120d1bd9;
+      }
+      .ttl {
+        align-self: end;
+        justify-self: start;
+        display: grid;
+        gap: 0.7em;
+        justify-items: start;
+        max-width: 36em;
+        text-shadow: 0 0 1em #0009;
+      }
+      .ttl h1 {
+        font: 900 7em/0.98 var(--disp);
+        letter-spacing: -0.01em;
+        text-shadow: 0 0.03em 0.3em #0007;
+      }
+      .lead {
+        font-size: 1.16em;
+        line-height: 1.4;
+        text-wrap: pretty;
+      }
+      .sm {
+        font-size: 1em;
+        color: var(--ink2);
+      }
+      .row {
+        display: flex;
+        gap: 0.6em;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .go,
+      .alt {
+        min-height: max(3em, 44px);
+        border-radius: 0.7em;
+        border: 0;
+        font-weight: 600;
+        font-size: 1.04em;
+        padding: 0 1.3em;
+        text-shadow: none;
+      }
+      .go {
+        background: var(--gold);
+        color: #1b1204;
+      }
+      .alt {
+        background: var(--glass);
+        box-shadow: inset 0 0 0 0.1em var(--line);
+      }
+      .card {
+        margin: auto;
+        background: var(--sign);
+        border: 0.2em solid var(--ink);
+        outline: 0.24em solid var(--sign);
+        border-radius: 1em;
+        padding: 1.2em 1.6em 1.4em;
+        display: grid;
+        gap: 0.7em;
+        max-width: 32em;
+        box-shadow: 0 1em 4em #000b;
+      }
+      .card h2,
+      .pz h2 {
+        font: 900 2.9em/0.95 var(--disp);
+      }
+      .card .alt {
+        background: var(--sign2);
+      }
+      .card p {
+        font-size: 1.1em;
+      }
+      .wide {
+        max-width: 44em;
+      }
+      .pz {
+        margin: auto;
+        width: 100%;
+        max-width: 58em;
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        gap: 2em;
+        align-items: center;
+      }
+      .pz > div:first-child {
+        display: grid;
+        gap: 0.8em;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.55em;
+      }
+      .mapv {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        grid-template-columns: 1fr 15.5em;
+      }
+      #bm {
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      .mapb {
+        background: var(--night);
+        padding: 1em;
+        display: flex;
+        flex-direction: column;
+        gap: 0.8em;
+        overflow: auto;
+      }
+      .mapb ul {
+        list-style: none;
+        margin-top: auto;
+        display: grid;
+        gap: 0.3em;
+        font-size: 0.95em;
+        color: var(--ink2);
+      }
+      .mapb li i {
+        display: inline-block;
+        width: 0.75em;
+        height: 0.75em;
+        border-radius: 50%;
+        margin-right: 0.5em;
+      }
+      #ml {
+        font-weight: 600;
+      }
+      .px {
+        position: absolute;
+        right: 1em;
+        bottom: 1em;
+      }
+      #load {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(#1a1748, #b6497f 58%, #ff8f4e 84%, #ffc27a);
+        display: grid;
+        align-content: end;
+        padding: 2em;
+        gap: 0.7em;
+      }
+      #load h1 {
+        font: 900 7.4em/0.82 var(--disp);
+      }
+      #load .tr {
+        max-width: 26em;
+        height: 0.5em;
+        background: #0004;
+      }
+      #load .tr i {
+        background: var(--ink);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" data-md="foot">
+      <canvas id="gl" aria-label="Gale County, a 3D world"></canvas><canvas id="fx" aria-hidden="true"></canvas>
+      <div id="hud" hidden>
+        <button id="mmb" aria-label="Open the map"><canvas id="mm"></canvas></button>
+        <div id="ar"></div>
+        <div id="obj" hidden><span id="ot"></span><span id="os"></span></div>
+        <div id="me" hidden>
+          <span id="mel"></span>
+          <div class="tr"><i id="meb"></i></div>
+        </div>
+        <div class="tl">
+          <div class="r">
+            <button class="ic carb" id="bra" aria-label="Next radio station">
+              <svg viewBox="0 0 24 24">
+                <rect x="3" y="9" width="18" height="11" rx="2" />
+                <path d="M7 9l9-5M7 14.5h4M16.5 14.5h.01" />
+              </svg></button
+            ><button class="ic carb" id="bho" aria-label="Horn">
+              <svg viewBox="0 0 24 24"><path d="M4 10v4h4l7 4V6l-7 4zM19 9.5a4 4 0 010 5" /></svg></button
+            ><button class="ic" id="bpz" aria-label="Pause">
+              <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg>
+            </button>
+          </div>
+          <div id="cash"></div>
+          <div id="ck"></div>
+          <div id="heat" aria-label="Patrol attention"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div id="toast" role="status"></div>
+        <div id="sign"></div>
+        <div id="bigt"></div>
+        <div id="sub" role="status"></div>
+        <div class="bu" hidden>
+          Being pulled over
+          <div class="tr"><i id="bust"></i></div>
+        </div>
+        <div id="spd" hidden><b></b><span></span></div>
+        <button id="act" data-hold="act" hidden><kbd>E</kbd><span id="actt"></span></button>
+        <div class="pad">
+          <button class="L c b" data-hold="gas">Gas</button><button class="M p1 c b" data-hold="brk">Brake</button
+          ><button class="M p2 c" data-hold="hb">Drift</button
+          ><button class="p3 c b h" data-hold="act" id="bex">Get out</button
+          ><button class="L f" data-hold="jump">Jump</button><button class="L h" data-hold="up">Up</button
+          ><button class="M p1 h" data-hold="dn">Down</button>
+        </div>
+        <div id="stick"><div id="knob"></div></div>
+      </div>
+      <div id="screen">
+        <div id="load">
+          <h1>Gale County</h1>
+          <p class="lead" id="lt">Finding the coast</p>
+          <div class="tr"><i id="lb"></i></div>
+        </div>
+      </div>
+    </div>
+    <script src="vendor/three.min.js"></script>
+    <script src="src/map.js"></script>
+    <script src="src/gfx.js"></script>
+    <script src="src/actors.js"></script>
+    <script src="src/audio.js"></script>
+    <script src="src/game.js"></script>
+  </body>
+</html>
