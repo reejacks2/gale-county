@@ -488,7 +488,7 @@ const FURRY = new Set([8, 9, 11, 12, 13, 14, 15]);
 function meshes(batch, u, near, only) { gl.bindVertexArray(vaoM); gl.bindBuffer(gl.ARRAY_BUFFER, B.inst);
   for (let i = 0; i < batch.length; i += 4) { const m = models[batch[i]], c = near ? batch[i + 3] : batch[i + 2]; if (!m || m.count < 3 || !c || only && !FURRY.has(batch[i])) continue; for (let k = 0; k < 4; k++) gl.vertexAttribPointer(4 + k, 4, gl.FLOAT, false, 64, batch[i + 1] * 64 + k * 16);
     if (u.PV) gl.uniform3fv(u.PV, m.piv); if (u.LS) gl.uniform1f(u.LS, STONE[batch[i] % 100] ?? 0); if (u.WV) gl.uniform1f(u.WV, batch[i] % 100 === 20 ? .2 : 0); gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, m.first * 4, c); } }
-let firstC = true; const fb = new Uint8Array(64 * 112);
+let lastSm = null; let firstC = true; const fb = new Uint8Array(64 * 112);
 function draw(F, inst, batch, X) {
   if (X.cib) { gl.bindVertexArray(vaoC); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, X.cib, gl.STATIC_DRAW); GFX.full = X.cib.length; }
   gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, B.cv); gl.bufferData(gl.ARRAY_BUFFER, X.cvb, gl.DYNAMIC_DRAW); ccount = X.solo ? GFX.full * X.cvb.length / X.fullv | 0 : GFX.full;
@@ -502,12 +502,15 @@ function draw(F, inst, batch, X) {
   const sr = nm(cr([0, 1, .01], k)), su = cr(k, sr), tx = 2 * R / SZ; let a = dt(sr, ce), b = dt(su, ce); a = Math.round(a / tx) * tx; b = Math.round(b / tx) * tx; const cz = dt(k, ce), Z = 70;
   const sm = new Float32Array([sr[0] / R, su[0] / R, -k[0] / Z, 0, sr[1] / R, su[1] / R, -k[1] / Z, 0, sr[2] / R, su[2] / R, -k[2] / Z, 0, -a / R, -b / R, cz / Z, 1]);
   const V0 = view(e, r, u, f), clean = mul(pr, V0), ha = (b, i) => { let x = 0, k = 1 / b; while (i) { x += (i % b) * k; i = i / b | 0; k /= b; } return x; }; tick++; const ji = tick % 8 + 1; pr[8] = (ha(2, ji) - .5) * 2 / W; pr[9] = (ha(3, ji) - .5) * 2 / H;
-  const C = { vp: mul(pr, V0), sm, cr: r.map(v => v * fov * as), cu: u.map(v => v * fov), cd: f };
+  const redo = !GFX.eco || fresh || !lastSm || tick & 1; if (redo) lastSm = sm; const C = { vp: mul(pr, V0), sm: lastSm, cr: r.map(v => v * fov * as), cu: u.map(v => v * fov), cd: f };
   gl.bindBuffer(gl.ARRAY_BUFFER, B.inst); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.DYNAMIC_DRAW);
   cast(batch, inst); gl.bindBuffer(gl.ARRAY_BUFFER, B.inst); bind(0, T.noise); bind(1, null);
   gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL);
+  // A struggling machine redraws its shadows every other frame.
+  if (redo) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, FB.sh); gl.viewport(0, 0, SZ, SZ); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
   meshes(batch, use('sh', F, C), true); people(use('shr', F, C), true); use('shc', F, C); gl.bindVertexArray(vaoC); gl.drawElements(gl.TRIANGLES, ccount, gl.UNSIGNED_INT, 0); use('shg', F, C); gl.bindVertexArray(vaoG); gl.drawElements(gl.TRIANGLES, gcount, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL);
+  }
   bind(1, T.sh); gl.bindFramebuffer(gl.FRAMEBUFFER, FB.main.f); gl.viewport(0, 0, W, H); gl.clear(gl.DEPTH_BUFFER_BIT);
   { const v = use('real', F, C); gl.uniform3fv(v.MA, RW.ma); gl.uniform3fv(v.PM, RW.pm); people(v); }
   { const v = use('mesh', F, C); gl.uniform3fv(v.MA, RW.ma); gl.uniform1f(v.RK, LAY[canto][2]); gl.uniform1f(v.SHELL, 0); meshes(batch, v); for (let i = 1; i <= 9; i++) { gl.uniform1f(v.SHELL, i / 9); meshes(batch, v, true, true); } }

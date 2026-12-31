@@ -49,9 +49,10 @@ function events(F) { const ev = F[16] | 0, i = F[17] | 0, c = D.c[canto - 1];
   const n = F[18] | 0; if (n !== near) { near = n; const a = $('act'); if (n < 0) a.className = ''; else { const q = n > 90 ? [canto === 34 ? 'See the stars' : 'Descend'] : c.q[n]; a.replaceChildren(q[0]); a.className = 'on'; } }
   $('will').firstChild.style.transform = `scaleX(${Math.max(F[11], 0)})`; $('will').style.opacity = F[11] < .97 ? 1 : 0; }
 function ending() { live = false; const k = $('card'); k.classList.remove('off'); k.classList.add('sheer'); k.children[0].textContent = 'Here ends the Inferno'; k.children[1].textContent = 'The stars'; k.children[2].textContent = 'Thank you for walking with me.'; S.at = 1; keep(); setTimeout(() => { $('title').hidden = false; $('hud').hidden = true; k.classList.add('off'); }, 12000); live = true; }
-let calm = 0, last = 0, q = 1.3, slow = 0, step = 0, cost = 16;
-function frame(t) { requestAnimationFrame(frame); if (!live || paused || document.hidden) { last = 0; return; } const dt = last ? Math.min((t - last) / 1000, .06) : .016; if (last) { cost += ((t - last) - cost) * .05; } last = t;
-  if (++step % 45 === 0) { const top = S.fine ? 2.4 : 1.75; if (cost > 29 && q > .6) q = Math.max(q * .9, .6); else if (cost < 20 && q < top) q = Math.min(q * 1.06, top); }
+let calm = 0, last = 0, q = .85, slow = 0, step = 0, cost = 22, hold = 0;
+function frame(t) { requestAnimationFrame(frame); if (!live || paused || document.hidden) { last = 0; return; } const dt = last ? Math.min((t - last) / 1000, .06) : .016; if (last && t - last < 900) { cost += ((t - last) - cost) * .12; } last = t;
+  // Find the sharpest picture this machine can keep moving. A covered window is slowed by the browser, not by us, so gaps that long don't count.
+  if (++step > hold) { const top = Math.min(S.fine ? 2.4 : 1.75, devicePixelRatio || 1); q = Math.min(q, top); if (cost > 27 && q > .5) { q = Math.max(q * Math.max(Math.sqrt(22 / cost), .75), .5); hold = step + 30; } else if (cost < 18.5 && q < top) { q = Math.min(q * 1.07, top); hold = step + 90; } GFX.eco = cost > 24 || q < .8; }
   const cw = innerWidth, ch = innerHeight, lim = Math.sqrt((S.fine ? 2.6e6 : Math.min(cw, ch) < 600 ? 1.0e6 : 1.6e6) / (cw * ch)); GFX.size(cw, ch, Math.min(q, devicePixelRatio || 1, lim));
   input(dt);
   I.auto = !!S.lead && $('title').hidden; I.prog = 0;
