@@ -1,0 +1,514 @@
+/// Woven cloth as a mass of particles joined by inextensible threads.
+/// Verlet integration, thread constraints, and collision against a moving body.
+namespace inferno
+
+@derive(Copy)
+pub struct Cap { pub a: V3, pub b: V3, pub r: f32 }
+
+pub struct Cloth {
+    pub nu: u64
+    pub nv: u64
+    pub closed: bool
+    pub p: Vec<V3>
+    pub q: Vec<V3>
+    /// Thread length around each row, and down the cloth.
+    pub ru: Vec<f32>
+    pub rv: f32
+    pub pad: f32
+    /// Row held in by a cord, or a row past the end for none.
+    pub belt: u64
+    pub belt_r: f32
+    pub kind: u32
+    pub live: bool
+}
+
+/// A tube or open cape hung from a ring. `top` and `hem` are circumferences.
+pub fn weave_tube(nu: u64, nv: u64, closed: bool, top: f32, hem: f32, length: f32, pad: f32, kind: u32) -> Cloth {
+    let seg = if closed { nu } else { nu - 1 }
+    let ru: Vec<f32> = []
+    for j in 0..nv {
+        let t = j.to_f32() / (nv - 1).to_f32()
+        ru.push(mix(top, hem, sat(t * 1.25) * (1.6 - 0.6 * sat(t * 1.25))) / seg.to_f32())
+    }
+    Cloth { nu: nu, nv: nv, closed: closed, p: Vec.filled(nu * nv, v3(0.0, 0.0, 0.0)), q: Vec.filled(nu * nv, v3(0.0, 0.0, 0.0)), ru: ru, rv: length / (nv - 1).to_f32(), pad: pad, belt: 10000, belt_r: 0.2, kind: kind, live: false }
+}
+
+fn push_out(p: V3, c: Cap, pad: f32) -> V3 {
+    let ba = sub(c.b, c.a)
+    let h = sat(dot(sub(p, c.a), ba) / fmax(dot(ba, ba), 0.000001))
+    let m = add(c.a, mul(ba, h))
+    let d = sub(p, m)
+    let l2 = dot(d, d)
+    let r = c.r + pad
+    if l2 >= r * r || l2 < 0.0000001 { return p }
+    add(m, mul(d, r / sqrt(l2)))
+}
+
+/// One step. `ring` holds the pinned first row.
+pub fn Cloth.step(mut c: Cloth, ring: Vec<V3>, caps: Vec<Cap>, axis: V3, floor_y: f32, dt: f32, wind: V3, iters: u64, t: f32) {
+    let nu = c.nu
+    let nv = c.nv
+    let g = -9.8 * dt * dt
+    for j in 1..nv {
+        for i in 0..nu {
+            let k = j * nu + i
+            let p = c.p[k]
+            let v = mul(sub(p, c.q[k]), 0.972)
+            let l = len(v)
+            if l > 0.045 { v = mul(v, 0.045 / l) }
+            let w = 0.4 + 0.6 * sin(t * 2.3 + p.x * 3.1 + p.y * 2.0) * sin(t * 1.1 + p.z * 2.7)
+            c.q[k] = p
+            c.p[k] = v3(p.x + v.x + wind.x * w * dt * dt, p.y + v.y + g, p.z + v.z + wind.z * w * dt * dt)
+        }
+    }
+    for i in 0..nu { c.p[i] = ring[i] }
+    let last = if c.closed { nu } else { nu - 1 }
+    for it in 0..iters {
+        for j in 0..nv - 1 {
+            let bent = c.ru[j + 1]
+            let diag = hyp(c.rv, bent)
+            for i in 0..nu {
+                let k = j * nu + i
+                let d = k + nu
+                // Down thread: stiff against stretch, free to buckle.
+                let a = c.p[k]
+                let b = c.p[d]
+                let e = sub(b, a)
+                let l = len(e)
+                if l > 0.0001 {
+                    let s = (l - c.rv) / l * (if l < c.rv { 0.55 } else { 1.0 })
+                    if j == 0 { c.p[d] = sub(b, mul(e, s)) } else {
+                        c.p[k] = add(a, mul(e, s * 0.5))
+                        c.p[d] = sub(b, mul(e, s * 0.5))
+                    }
+                }
+                if i < last {
+                    let r = (j + 1) * nu + (i + 1) % nu
+                    let a2 = c.p[d]
+                    let b2 = c.p[r]
+                    let e2 = sub(b2, a2)
+                    let l2 = len(e2)
+                    if l2 > 0.0001 {
+                        let s = (l2 - bent) / l2 * 0.5 * (if l2 < bent { 0.75 } else { 1.0 })
+                        c.p[d] = add(a2, mul(e2, s))
+                        c.p[r] = sub(b2, mul(e2, s))
+                    }
+                    // Shear thread.
+                    let a3 = c.p[k]
+                    let b3 = c.p[r]
+                    let e3 = sub(b3, a3)
+                    let l3 = len(e3)
+                    if l3 > diag * 1.06 && l3 > 0.0001 {
+                        let s = (l3 - diag * 1.06) / l3 * 0.3
+                        if j > 0 { c.p[k] = add(a3, mul(e3, s)) }
+                        c.p[r] = sub(b3, mul(e3, s))
+                    }
+                }
+            }
+        }
+        if it % 2 == 1 || it + 1 == iters {
+            for k in nu..nu * nv {
+                let p = c.p[k]
+                for h in 0..caps.len() { p = push_out(p, caps[h], c.pad) }
+                if p.y < floor_y + 0.012 { p.y = floor_y + 0.012
+                    p.x = mix(p.x, c.q[k].x, 0.5)
+                    p.z = mix(p.z, c.q[k].z, 0.5) }
+                c.p[k] = p
+            }
+            if c.belt < nv {
+                for i in 0..nu {
+                    let k = c.belt * nu + i
+                    let p = c.p[k]
+                    let dx = p.x - axis.x
+                    let dz = p.z - axis.z
+                    let l = hyp(dx, dz)
+                    if l > c.belt_r { c.p[k] = v3(axis.x + dx / l * c.belt_r, p.y, axis.z + dz / l * c.belt_r) }
+                }
+            }
+        }
+    }
+}
+
+fn spl(a: V3, b: V3, c: V3, d: V3) -> V3 {
+    // Catmull-Rom midpoint.
+    v3((b.x + c.x) * 0.5625 - (a.x + d.x) * 0.0625, (b.y + c.y) * 0.5625 - (a.y + d.y) * 0.0625, (b.z + c.z) * 0.5625 - (a.z + d.z) * 0.0625)
+}
+
+/// Refine the simulated grid to twice the density: fills `fine` row by row.
+pub fn Cloth.refine(c: Cloth, mut fine: Vec<V3>) -> (u64, u64) {
+    fine.clear()
+    let nu = c.nu
+    let mu = if c.closed { nu * 2 } else { nu * 2 - 1 }
+    let mv = c.nv * 2 - 1
+    for jj in 0..mv {
+        let j = jj / 2
+        for ii in 0..mu {
+            let i = ii / 2
+            if jj % 2 == 0 { fine.push(c.across(i, j, ii % 2 == 1)) } else {
+                let odd = ii % 2 == 1
+                let j0 = if j == 0 { 0 } else { j - 1 }
+                let j3 = std.num.min(j + 2, c.nv - 1)
+                fine.push(spl(c.across(i, j0, odd), c.across(i, j, odd), c.across(i, j + 1, odd), c.across(i, j3, odd)))
+            }
+        }
+    }
+    (mu, mv)
+}
+fn Cloth.across(c: Cloth, i: u64, j: u64, half: bool) -> V3 {
+    let nu = c.nu
+    let o = j * nu
+    if !half { return c.p[o + i] }
+    if c.closed { return spl(c.p[o + (i + nu - 1) % nu], c.p[o + i], c.p[o + (i + 1) % nu], c.p[o + (i + 2) % nu]) }
+    let a = if i == 0 { 0 } else { i - 1 }
+    spl(c.p[o + a], c.p[o + i], c.p[o + i + 1], c.p[o + std.num.min(i + 2, nu - 1)])
+}
+
+/// Vertex data for the page: position, normal, thread coordinates, occlusion, garment.
+pub fn Cloth.lay(c: Cloth, mut fine: Vec<V3>, mut vb: Vec<f32>) {
+    let (mu, mv) = c.refine(mut fine)
+    for j in 0..mv {
+        for i in 0..mu {
+            let k = j * mu + i
+            let r = if i + 1 < mu { k + 1 } else if c.closed { j * mu } else { k }
+            let l = if i > 0 { k - 1 } else if c.closed { j * mu + mu - 1 } else { k }
+            let d = if j + 1 < mv { k + mu } else { k }
+            let u = if j > 0 { k - mu } else { k }
+            let p = fine[k]
+            let n = norm(cross(sub(fine[d], fine[u]), sub(fine[r], fine[l])))
+            // Valleys between folds see less light.
+            let m = mul(add(fine[l], fine[r]), 0.5)
+            let cv = dot(sub(m, p), n) / fmax(len(sub(fine[r], fine[l])), 0.001)
+            vb.push(p.x)
+            vb.push(p.y)
+            vb.push(p.z)
+            vb.push(n.x)
+            vb.push(n.y)
+            vb.push(n.z)
+            vb.push(i.to_f32() / mu.to_f32() * c.ru[c.nv / 2] * c.nu.to_f32())
+            vb.push(j.to_f32() * c.rv * 0.5)
+            vb.push(clamp(0.9 - cv * 5.0, 0.12, 1.0))
+            vb.push(c.kind.to_f32())
+        }
+    }
+}
+pub fn Cloth.stitch(c: Cloth, base: u32, mut ib: Vec<u32>) -> u32 {
+    let mu = if c.closed { c.nu * 2 } else { c.nu * 2 - 1 }
+    let mv = c.nv * 2 - 1
+    for j in 0..mv - 1 {
+        for i in 0..mu {
+            if i + 1 == mu && !c.closed { continue }
+            let a = base + (j * mu + i).to_u32()
+            let b = base + (j * mu + (i + 1) % mu).to_u32()
+            let m = mu.to_u32()
+            ib.push(a)
+            ib.push(a + m)
+            ib.push(b)
+            ib.push(b)
+            ib.push(a + m)
+            ib.push(b + m)
+        }
+    }
+    (mu * mv).to_u32()
+}
+
+/// The clothed body: collision capsules for a figure at `o`, turned by `yaw`, in mid-stride.
+pub struct Body {
+    pub caps: Vec<Cap>
+    pub neck: Vec<V3>
+    pub arm_l: Vec<V3>
+    pub arm_r: Vec<V3>
+    pub al: Vec<Cap>
+    pub ar: Vec<Cap>
+}
+
+pub fn turn(o: V3, c: f32, s: f32, x: f32, y: f32, z: f32) -> V3 { v3(o.x + x * c + z * s, o.y + y, o.z - x * s + z * c) }
+/// Swing a point about a hinge, forward being -z.
+fn swing(h: V3, a: f32, x: f32, y: f32, z: f32) -> V3 {
+    let c = cos(a)
+    let s = sin(a)
+    let dy = y - h.y
+    let dz = z - h.z
+    v3(x, h.y + dy * c - dz * s, h.z + dy * s + dz * c)
+}
+
+pub fn flex(am: f32, ph: f32, s: f32) -> f32 { 0.0 - (0.06 + am * 1.55 * fmax(s * cos(ph), 0.0)) }
+
+pub fn body_at(o: V3, yaw: f32, ph: f32, am: f32, lift: f32, n_neck: u64, n_arm: u64) -> Body {
+    let c = cos(yaw)
+    let s = sin(yaw)
+    let caps: Vec<Cap> = []
+    let put = Cap { a: turn(o, c, s, 0.0, 1.02, 0.0), b: turn(o, c, s, 0.0, 1.32, -0.005), r: 0.112 }
+    caps.push(put)
+    caps.push(Cap { a: turn(o, c, s, -0.055, 0.97, 0.01), b: turn(o, c, s, 0.05, 0.95, 0.015), r: 0.128 })
+    caps.push(Cap { a: turn(o, c, s, -0.075, 1.3, -0.01), b: turn(o, c, s, 0.075, 1.3, -0.01), r: 0.122 })
+    caps.push(Cap { a: turn(o, c, s, -0.112, 1.392, 0.01), b: turn(o, c, s, 0.112, 1.392, 0.01), r: 0.06 })
+    // Trapezius: the slope from neck to shoulder.
+    caps.push(Cap { a: turn(o, c, s, -0.03, 1.462, 0.012), b: turn(o, c, s, -0.135, 1.385, 0.01), r: 0.05 })
+    caps.push(Cap { a: turn(o, c, s, 0.03, 1.462, 0.012), b: turn(o, c, s, 0.135, 1.385, 0.01), r: 0.05 })
+    for k in 0..2 {
+        let q = k.to_f32() * 2.0 - 1.0
+        let ss = 0.0 - q
+        let hip = v3(q * 0.09, 0.94, 0.0)
+        let a = am * sin(ph) * ss
+        let f = flex(am, ph, ss)
+        let kn = swing(hip, a, q * 0.095, 0.5, -0.01)
+        let an = swing(v3(kn.x, kn.y, kn.z), a + f, q * 0.095, kn.y - 0.43, kn.z)
+        caps.push(Cap { a: turn(o, c, s, hip.x, 0.9, 0.0), b: turn(o, c, s, kn.x, kn.y, kn.z), r: 0.078 })
+        caps.push(Cap { a: turn(o, c, s, kn.x, kn.y, kn.z), b: turn(o, c, s, an.x, an.y, an.z), r: 0.06 })
+    }
+    let neck: Vec<V3> = []
+    for i in 0..n_neck {
+        let a = i.to_f32() / n_neck.to_f32() * 6.2831853
+        neck.push(turn(o, c, s, sin(a) * 0.068, 1.5 + cos(a) * 0.014, 0.006 + cos(a) * 0.066))
+    }
+    let al: Vec<Cap> = []
+    let ar: Vec<Cap> = []
+    let rl: Vec<V3> = []
+    let rr: Vec<V3> = []
+    for k in 0..2 {
+        let q = k.to_f32() * 2.0 - 1.0
+        let ss = q
+        let h = v3(q * 0.158, 1.392, 0.004)
+        let a = am * 0.75 * sin(ph) * ss + lift
+        let el = swing(h, a, q * 0.2, 1.12, 0.022)
+        let wr = swing(el, a + 0.28 + am * 0.35 + lift * 0.45, q * 0.205, el.y - 0.25, el.z)
+        let hd = swing(el, a + 0.28 + am * 0.35 + lift * 0.45, q * 0.2, el.y - 0.4, el.z)
+        let u = Cap { a: turn(o, c, s, h.x, h.y, h.z), b: turn(o, c, s, el.x, el.y, el.z), r: 0.05 }
+        let v = Cap { a: turn(o, c, s, el.x, el.y, el.z), b: turn(o, c, s, wr.x, wr.y, wr.z), r: 0.036 }
+        let w = Cap { a: turn(o, c, s, wr.x, wr.y, wr.z), b: turn(o, c, s, hd.x, hd.y, hd.z), r: 0.034 }
+        // Armhole: a ring about the shoulder, square to the upper arm.
+        let d = norm(sub(u.b, u.a))
+        let e1 = norm(cross(d, v3(c, 0.0, 0.0 - s)))
+        let e2 = cross(d, e1)
+        for i in 0..n_arm {
+            let t = i.to_f32() / n_arm.to_f32() * 6.2831853
+            let p = add(add(u.a, mul(d, 0.012)), add(mul(e1, cos(t) * 0.06), mul(e2, sin(t) * 0.06)))
+            if k == 0 { rl.push(p) } else { rr.push(p) }
+        }
+        if k == 0 { al.push(u)
+            al.push(v)
+            al.push(w) } else { ar.push(u)
+            ar.push(v)
+            ar.push(w) }
+    }
+    Body { caps: caps, neck: neck, arm_l: rl, arm_r: rr, al: al, ar: ar }
+}
+
+/// Everything one figure wears.
+pub struct Wardrobe { pub parts: Vec<Cloth>, pub lx: f32, pub ly: f32, pub lz: f32, pub warm: bool, pub lyaw: f32 }
+
+pub const NECK_N: u64 = 40
+pub const ARM_N: u64 = 14
+
+pub fn wardrobe(style: u32) -> Wardrobe {
+    let ps: Vec<Cloth> = []
+    if style == 0 {
+        let r = weave_tube(NECK_N, 27, true, 0.6, 3.5, 1.5, 0.006, 0)
+        r.belt = 9
+        r.belt_r = 0.145
+        ps.push(move r)
+        ps.push(weave_tube(NECK_N, 12, true, 0.6, 2.3, 0.6, 0.016, 1))
+        ps.push(weave_tube(ARM_N, 14, true, 0.42, 0.45, 0.61, 0.007, 2))
+        ps.push(weave_tube(ARM_N, 14, true, 0.42, 0.45, 0.61, 0.007, 3))
+    } else {
+        ps.push(weave_tube(NECK_N, 27, true, 0.6, 3.1, 1.48, 0.006, 4))
+        ps.push(weave_tube(NECK_N, 21, false, 0.56, 2.7, 1.12, 0.024, 5))
+        ps.push(weave_tube(ARM_N, 14, true, 0.42, 0.5, 0.64, 0.007, 6))
+        ps.push(weave_tube(ARM_N, 14, true, 0.42, 0.5, 0.64, 0.007, 7))
+    }
+    Wardrobe { parts: ps, lx: 100000.0, ly: 0.0, lz: 0.0, warm: false, lyaw: 0.0 }
+}
+
+pub fn Wardrobe.wear(mut d: Wardrobe, o: V3, yaw: f32, ph: f32, am: f32, lift: f32, floor_y: f32, dt: f32, wind: V3, t: f32, carried: bool) {
+    let b = body_at(o, yaw, ph, am, lift, NECK_N, ARM_N)
+    d.wear_on(b, o, yaw, floor_y, dt, wind, t, carried)
+}
+pub fn Wardrobe.wear_on(mut d: Wardrobe, b: Body, o: V3, yaw: f32, floor_y: f32, dt: f32, wind: V3, t: f32, carried: bool) {
+    // Cloth is swept along with its wearer; only part of each movement is left to pull at the folds.
+    if d.warm { d.carry(o, yaw, if carried { 1.0 } else { 0.62 }) }
+    let over = b.caps.clone()
+    for i in 0..b.al.len() - 1 { let u = b.al[i]
+        u.r += 0.024
+        over.push(u)
+        let v = b.ar[i]
+        v.r += 0.024
+        over.push(v) }
+    let front: Vec<V3> = []
+    for i in 0..NECK_N { front.push(b.neck[(i + NECK_N / 2) % NECK_N]) }
+    let fresh = !d.warm || hyp(o.x - d.lx, o.z - d.lz) > 1.6 || fabs(o.y - d.ly) > 0.9 || d.torn(o)
+    d.ly = o.y
+    d.lyaw = yaw
+    d.lx = o.x
+    d.lz = o.z
+    for i in 0..d.parts.len() {
+        let k = i % 4
+        let open = !d.parts[i].closed
+        if !fresh && k >= 2 && d.slipped(b, k) { d.parts[i].dress(b, o, k, b.neck) }
+        if fresh { d.parts[i].dress(b, o, k, if open { front } else { b.neck }) }
+        let reps: u64 = if fresh { 70 } else { std.num.clamp((dt / 0.011 + 0.5).to_u64(), 1, 3) }
+        let h = if fresh { 0.012 } else { fmin(dt / reps.to_f32(), 0.0125) }
+        for r in 0..reps {
+            if k == 2 { d.parts[i].step(b.arm_l, b.al, o, floor_y, h, wind, 6, t) } else if k == 3 { d.parts[i].step(b.arm_r, b.ar, o, floor_y, h, wind, 6, t) } else if k == 1 {
+                d.parts[1].step(if open { front } else { b.neck }, over, o, floor_y, h, wind, 6, t)
+                if r + 1 == reps || r % 3 == 0 { d.layer(o) }
+            } else { d.parts[i].step(b.neck, b.caps, o, floor_y, h, wind, 8, t) }
+        }
+    }
+    d.warm = true
+}
+/// Riding: the cloth travels with its wearer, and only the wind disturbs it.
+fn Wardrobe.carry(mut d: Wardrobe, o: V3, yaw: f32, k: f32) {
+    let a = wrap_pi(yaw - d.lyaw) * (0.5 + 0.5 * k)
+    let to = v3(mix(d.lx, o.x, k), mix(d.ly, o.y, k), mix(d.lz, o.z, k))
+    let c = cos(a)
+    let s = sin(a)
+    for i in 0..d.parts.len() {
+        for j in 0..d.parts[i].p.len() {
+            let p = d.parts[i].p[j]
+            let q = d.parts[i].q[j]
+            d.parts[i].p[j] = turn(to, c, s, p.x - d.lx, p.y - d.ly, p.z - d.lz)
+            d.parts[i].q[j] = turn(to, c, s, q.x - d.lx, q.y - d.ly, q.z - d.lz)
+        }
+    }
+}
+/// Has any garment come adrift of its wearer?
+fn Wardrobe.torn(d: Wardrobe, o: V3) -> bool {
+    for i in 0..d.parts.len() {
+        let n = d.parts[i].p.len()
+        let j: u64 = d.parts[i].nu * (d.parts[i].nv - 1)
+        while j < n {
+            let p = d.parts[i].p[j]
+            if hyp(p.x - o.x, p.z - o.z) > 1.35 || p.y > o.y + 1.5 { return true }
+            j += 3
+        }
+    }
+    false
+}
+/// Has an arm come out of its sleeve?
+fn Wardrobe.slipped(d: Wardrobe, b: Body, k: u64) -> bool {
+    let c = d.parts[k]
+    let n = b.al.len() - 2
+    let f = if k == 2 { b.al[n] } else { b.ar[n] }
+    let s = v3(0.0, 0.0, 0.0)
+    let j = c.nv - 4
+    for i in 0..c.nu { s = add(s, c.p[j * c.nu + i]) }
+    len(sub(mul(s, 1.0 / c.nu.to_f32()), mix3(f.a, f.b, 0.5))) > 0.2
+}
+/// Keep the outer garment outside the inner one, thread by thread.
+fn Wardrobe.layer(mut d: Wardrobe, o: V3) {
+    let nu = d.parts[1].nu
+    let ratio = d.parts[1].rv / d.parts[0].rv
+    for j in 1..d.parts[1].nv {
+        let jj = std.num.min((j.to_f32() * ratio + 0.5).to_u64(), d.parts[0].nv - 1)
+        for i in 0..nu {
+            let k = j * nu + i
+            let p = d.parts[1].p[k]
+            let ax = p.x - o.x
+            let az = p.z - o.z
+            let l = fmax(hyp(ax, az), 0.001)
+            let ux = ax / l
+            let uz = az / l
+            // Widest reach of the robe along this cloak thread's bearing.
+            let r: f32 = 0.0
+            for m in 0..NECK_N {
+                let q = d.parts[0].p[jj * NECK_N + m]
+                let qx = q.x - o.x
+                let qz = q.z - o.z
+                if fabs(qx * uz - qz * ux) < 0.045 { r = fmax(r, qx * ux + qz * uz) }
+            }
+            r += 0.02
+            if l < r { d.parts[1].p[k] = v3(o.x + ax / l * r, p.y, o.z + az / l * r) }
+        }
+    }
+}
+/// First guess at a hanging shape, before gravity takes over.
+fn mean_of(a: Vec<V3>) -> V3 {
+    let s = v3(0.0, 0.0, 0.0)
+    for i in 0..a.len() { s = add(s, a[i]) }
+    mul(s, 1.0 / fmax(a.len().to_f32(), 1.0))
+}
+/// Ring point i carried a length l down a chain of limbs.
+fn thread(limb: Vec<Cap>, ring: Vec<V3>, i: u64, l: f32) -> V3 {
+    let m = mean_of(ring)
+    let e = sub(ring[i], m)
+    let at = m
+    let left = l
+    let d = v3(0.0, -1.0, 0.0)
+    for k in 0..limb.len() {
+        let v = sub(limb[k].b, at)
+        let n = fmax(len(v), 0.0001)
+        d = mul(v, 1.0 / n)
+        if left <= n || k + 1 == limb.len() { at = add(at, mul(d, left))
+            left = 0.0
+            break }
+        at = limb[k].b
+        left -= n
+    }
+    let q = sub(e, mul(d, dot(e, d)))
+    add(at, mul(q, 0.062 / fmax(len(q), 0.012)))
+}
+fn Cloth.dress(mut c: Cloth, b: Body, o: V3, k: u64, ring: Vec<V3>) {
+    for j in 0..c.nv {
+        let t = j.to_f32() / (c.nv - 1).to_f32()
+        for i in 0..c.nu {
+            let p = if k == 2 { b.arm_l[i] } else if k == 3 { b.arm_r[i] } else { ring[i] }
+            if k < 2 {
+                let dx = p.x - o.x
+                let dz = p.z - o.z
+                let l = fmax(hyp(dx, dz), 0.01)
+                let r = 0.1 + 0.2 * sat(t * 7.0) + 0.12 * t + 0.02 * sin(i.to_f32() * 0.94)
+                p = v3(o.x + dx / l * r, p.y - fmax(j.to_f32() * c.rv - 0.16, 0.0) * 0.96, o.z + dz / l * r)
+            } else {
+                // Thread the sleeve along the arm, joint by joint, each ring square to the limb.
+                p = if k == 2 { thread(b.al, b.arm_l, i, j.to_f32() * c.rv * 0.96) } else { thread(b.ar, b.arm_r, i, j.to_f32() * c.rv * 0.96) }
+            }
+            c.p[j * c.nu + i] = p
+            c.q[j * c.nu + i] = p
+        }
+    }
+}
+
+/// Hang a full costume on a standing figure and leave it there: used for everyone but the travellers.
+pub fn drape_on(style: u32, mut geo: Geo) {
+    let col = if style == 1 { v3(0.52, 0.47, 0.4) } else if style == 2 { v3(0.95, 0.62, 0.16) } else if style == 3 { v3(0.9, 0.86, 0.76) } else if style == 4 { v3(0.075, 0.065, 0.06) } else { v3(0.12, 0.03, 0.03) }
+    let mat: f32 = if style == 2 { 3.0 } else { 1.0 }
+    let d = wardrobe(if style == 1 { 1 } else { 0 })
+    if style == 2 || style == 4 { d.parts[0].belt = 10000 }
+    if style == 2 { d.parts[1] = weave_tube(NECK_N, 24, true, 0.62, 3.0, 1.3, 0.035, 1) }
+    d.wear(v3(0.0, 0.0, 0.0), 0.0, 0.6, 0.12, 0.0, 0.0, 0.016, v3(0.25, 0.0, 0.15), 1.0, false)
+    let fine: Vec<V3> = []
+    let vb: Vec<f32> = []
+    for i in 0..4 {
+        vb.clear()
+        d.parts[i].lay(mut fine, mut vb)
+        let base = (geo.vb.len() / VF).to_u32()
+        let n = vb.len() / 10
+        let k: f32 = if style == 1 && i == 0 { 0.62 } else { 1.0 }
+        for j in 0..n { let o = j * 10
+            geo.v(v3(vb[o], vb[o + 1], vb[o + 2]), v3(vb[o + 3], vb[o + 4], vb[o + 5]), mul(col, k), vb[o + 8], mat, if i >= 2 { (i + 1).to_f32() } else { 0.0 }, if i >= 2 { sat(vb[o + 7] * 6.0) } else { 0.0 }) }
+        let _n = d.parts[i].stitch(base, mut geo.ib)
+    }
+}
+
+test "cloth survives a stuttering walk" {
+    let d = wardrobe(1)
+    let z: f32 = 0.0
+    for i in 0..40 {
+        z -= if i % 3 == 0 { 0.55 } else { 0.12 }
+        d.wear(v3(0.0, 0.0, z), i.to_f32() * 0.09, i.to_f32() * 0.8, 0.5, 0.55, 0.0, 0.034, v3(2.0, 0.0, 3.0), i.to_f32() * 0.06, false)
+        assert !d.torn(v3(0.0, 0.0, z))
+        let c = d.parts[0]
+        assert c.p[c.nu * (c.nv - 1)].y < 0.75
+    }
+}
+
+test "cloth hangs without stretching" {
+    let d = wardrobe(0)
+    d.wear(v3(0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.016, v3(0.0, 0.0, 0.0), 0.0, false)
+    let c = d.parts[0]
+    let low = c.p[c.nu * (c.nv - 1)]
+    assert low.y < 0.3
+    assert low.y >= 0.0
+    let e = len(sub(c.p[c.nu * 14], c.p[c.nu * 13]))
+    assert e < c.rv * 1.2
+}

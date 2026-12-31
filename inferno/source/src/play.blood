@@ -1,0 +1,674 @@
+/// One frame of the journey: walking, Virgil, hazards, riding, camera, and what to draw.
+namespace inferno
+
+/// Input for one frame.
+@derive(Copy)
+pub struct Input { pub mx: f32, pub my: f32, pub lx: f32, pub ly: f32, pub act: bool, pub run: bool, pub auto: bool, pub prog: f32, pub aspect: f32 }
+
+pub const EV_POINT: u32 = 1
+pub const EV_DONE: u32 = 2
+pub const EV_SWOON: u32 = 4
+pub const EV_HURT: u32 = 8
+pub const EV_RIDE: u32 = 16
+pub const EV_LAND: u32 = 32
+
+fn World.next_pt(w: World) -> i32 {
+    for i in 0..w.pt.len() { if !w.pt[i].done { return i.to_i32() } }
+    -1
+}
+/// Where the walker should be heading: the next encounter or the way out.
+fn World.goal(w: World) -> V3 {
+    let i = w.next_pt()
+    if i >= 0 { let p = w.pt[i.to_u64()]
+        return v3(p.x, 0.0, p.z) }
+    let z = 0.0 - w.tr.len
+    v3(path_x(w.tr, z), 0.0, z)
+}
+
+pub fn World.finish_point(mut w: World, k: u64) {
+    w.pt[k].done = true
+    w.ev = w.ev | EV_POINT
+    w.ev_i = k.to_i32()
+    w.pl.sx = w.pl.x
+    w.pl.sz = w.pl.z
+    w.pl.will = fmin(w.pl.will + 0.35, 1.0)
+}
+
+fn World.damage(mut w: World, d: f32) {
+    if w.state != 0 || w.guided { return }
+    w.pl.will -= d
+    w.hurt = fmin(w.hurt + d * 2.5, 1.0)
+    w.ev = w.ev | EV_HURT
+    if w.pl.will <= 0.0 {
+        w.state = 2
+        w.fade = 0.0
+        w.ev = w.ev | EV_SWOON
+    }
+}
+fn World.knock(mut w: World, x: f32, z: f32, k: f32) {
+    if w.guided { return }
+    let dx = w.pl.x - x
+    let dz = w.pl.z - z
+    let l = fmax(hyp(dx, dz), 0.05)
+    w.pl.px += dx / l * k
+    w.pl.pz += dz / l * k
+    w.shake = fmin(w.shake + 0.5, 1.0)
+}
+
+pub fn World.tick(mut w: World, dt: f32, n: Input) {
+    w.t += dt
+    w.ev = 0
+    w.guided = n.auto
+    w.marks.clear()
+    w.hurt = fmax(w.hurt - dt * 1.4, 0.0)
+    w.shake = fmax(w.shake - dt * 1.8, 0.0)
+    w.cam.yaw = wrap_pi(w.cam.yaw - n.lx)
+    w.cam.pitch = clamp(w.cam.pitch + n.ly, -0.45, 0.95)
+    if w.state == 2 {
+        // Swoon, then wake at the last safe place.
+        w.fade += dt * 0.7
+        if w.fade >= 1.6 {
+            w.state = 0
+            w.pl.x = w.pl.sx
+            w.pl.z = w.pl.sz
+            w.pl.will = 1.0
+            w.pl.px = 0.0
+            w.pl.pz = 0.0
+            for i in 0..w.hz.len() { let h = w.hz[i]
+                if h.k == BEAST && h.inst >= 0 { let k = h.inst.to_u64()
+                    w.it[k].x = h.x
+                    w.it[k].z = h.z } }
+        }
+    } else { w.fade = fmax(w.fade - dt * 1.2, 0.0) }
+
+    if w.state == 1 { w.ride(dt, n) } else { w.walk(dt, n) }
+    w.guide(dt)
+    w.encounters(dt, n)
+    w.hazards(dt)
+    w.animate(dt)
+    w.camera(dt, n)
+}
+
+fn World.walk(mut w: World, dt: f32, n: Input) {
+    let mx = n.mx
+    let my = n.my
+    let wx: f32 = 0.0
+    let wz: f32 = 0.0
+    let sp: f32 = if n.run { 5.2 } else { 2.5 }
+    if w.heavy > 0.0 { sp *= 1.0 - w.heavy }
+    if n.auto && fabs(mx) + fabs(my) < 0.05 && w.state == 0 {
+        // Walk with Virgil, keeping pace with the reading.
+        let g = w.goal()
+        let want: f32 = 2.0
+        let gx = w.vg.x
+        let gz = w.vg.z
+        if !w.vg.on || w.vg.wait >= 0 { gx = g.x
+            gz = g.z }
+        let d = hyp(gx - w.pl.x, gz - w.pl.z)
+        let dg = hyp(g.x - w.pl.x, g.z - w.pl.z)
+        if dg < 6.0 { gx = g.x
+            gz = g.z
+            d = dg
+            want = 0.7 }
+        if d > want {
+            wx = (gx - w.pl.x) / d
+            wz = (gz - w.pl.z) / d
+            sp = fmin(sp, 1.1 + d * 0.35)
+        }
+    } else {
+        if w.revers { mx = 0.0 - mx
+            my = 0.0 - my }
+        let s = sin(w.cam.yaw)
+        let c = cos(w.cam.yaw)
+        wx = mx * c - my * s
+        wz = 0.0 - mx * s - my * c
+        let l = hyp(wx, wz)
+        if l > 1.0 { wx /= l
+            wz /= l }
+    }
+    if w.state != 0 || w.cam.intro > 0.25 { wx = 0.0
+        wz = 0.0 }
+    if w.pl.stun > 0.0 { w.pl.stun -= dt
+        wx = 0.0
+        wz = 0.0 }
+    let k = ease(if w.icy { 1.1 } else { 9.0 }, dt)
+    w.pl.vx += (wx * sp - w.pl.vx) * k
+    w.pl.vz += (wz * sp - w.pl.vz) * k
+    let gust: f32 = 0.0
+    if w.wind > 0.0 && w.state == 0 && w.cam.intro <= 0.0 { gust = fmax(sin(w.t * 0.75) * 0.7 + sin(w.t * 0.31 + 1.0) * 0.6, 0.0) * w.wind }
+    let x = w.pl.x + (w.pl.vx + w.pl.px + gust * 0.8) * dt
+    let z = w.pl.z + (w.pl.vz + w.pl.pz + gust) * dt
+    w.pl.px *= fexp(0.0 - 4.0 * dt)
+    w.pl.pz *= fexp(0.0 - 4.0 * dt)
+    for i in 0..w.so.len() {
+        let s = w.so[i]
+        let dx = x - s.x
+        let dz = z - s.z
+        let r = s.r + 0.35
+        let d2 = dx * dx + dz * dz
+        if d2 < r * r && d2 > 0.0001 { let d = sqrt(d2)
+            x = s.x + dx / d * r
+            z = s.z + dz / d * r }
+    }
+    // Keep to the way: the edge gives gently rather than stopping dead.
+    z = clamp(z, 0.0 - w.tr.len - 4.0, 7.0)
+    let cx = path_x(w.tr, z)
+    let lim = w.tr.hw + 0.8
+    if w.tr.kind == 3 { cx = mix(cx, bridge_x(w.tr, z), trench(z)) }
+    if w.tr.kind == 3 && trench(z) > 0.05 { cx = bridge_x(w.tr, z)
+        lim = 1.45 }
+    x = clamp(x, cx - lim, cx + lim)
+    let v = hyp(x - w.pl.x, z - w.pl.z) / fmax(dt, 0.001)
+    w.pl.x = x
+    w.pl.z = z
+    let f = w.floor_at(x, z)
+    w.pl.y += (f - w.pl.y) * ease(14.0, dt)
+    if hyp(wx, wz) > 0.1 {
+        let ty = atan2(0.0 - w.pl.vx, 0.0 - w.pl.vz)
+        w.pl.yaw = wrap_pi(w.pl.yaw + wrap_pi(ty - w.pl.yaw) * ease(9.0, dt))
+    }
+    let on = hyp(wx, wz)
+    w.pl.ph += v * dt * w.mo.cadence(0, v)
+    w.pl.amp += (fmin(v * 0.16, 0.62) * on - w.pl.amp) * ease(8.0, dt)
+    // Virgil's nearness restores courage.
+    let near = if w.vg.on && w.vg.wait < 0 { hyp(w.vg.x - x, w.vg.z - z) } else { 100.0 }
+    if w.state == 0 { w.pl.will = fmin(w.pl.will + dt * (if near < 5.0 { 0.06 } else { 0.015 }), 1.0) }
+}
+
+fn World.guide(mut w: World, dt: f32) {
+    if !w.vg.on { return }
+    if w.vg.wait >= 0 {
+        // Not yet met: he stands where he is and watches Dante come.
+        if w.pt[w.vg.wait.to_u64()].done { w.vg.wait = -1 }
+        w.vg.y = w.floor_at(w.vg.x, w.vg.z)
+        w.vg.yaw = atan2(w.vg.x - w.pl.x, w.vg.z - w.pl.z)
+        w.vg.ph += dt * 0.6
+        return
+    }
+    if w.state == 1 {
+        w.vg.amp *= fexp(0.0 - 5.0 * dt)
+        return
+    }
+    let g = w.goal()
+    let k = w.next_pt()
+    let gz = g.z
+    let gx = g.x
+    // Stand a little aside from the encounter, never on it.
+    if k >= 0 { gz += 1.6
+        gx += if g.x > path_x(w.tr, g.z) { -1.7 } else { 1.7 } }
+    let dx = gx - w.vg.x
+    let dz = gz - w.vg.z
+    let d = hyp(dx, dz)
+    let lead = hyp(w.vg.x - w.pl.x, w.vg.z - w.pl.z)
+    let sp = 2.6 * step01(9.0, 5.0, lead)
+    // Fallen behind: hurry to catch up.
+    if w.pl.z < w.vg.z - 2.0 { sp = 2.6 + lead * 0.5 }
+    if d < 0.6 { sp = 0.0 }
+    if w.cam.intro > 0.3 { sp = 0.0 }
+    w.vg.v += (sp - w.vg.v) * ease(4.0, dt)
+    let tx = dx
+    let tz = dz
+    if d > 7.0 {
+        // Follow the bend of the path rather than cutting across.
+        let az = w.vg.z + (if dz < 0.0 { -4.0 } else { 4.0 })
+        tx = path_x(w.tr, az) + 0.9 - w.vg.x
+        tz = az - w.vg.z
+    }
+    let l = fmax(hyp(tx, tz), 0.01)
+    w.vg.x += tx / l * w.vg.v * dt
+    w.vg.z += tz / l * w.vg.v * dt
+    for i in 0..w.so.len() { let s = w.so[i]
+        let ox = w.vg.x - s.x
+        let oz = w.vg.z - s.z
+        let q = hyp(ox, oz)
+        if q < s.r + 0.3 && q > 0.01 { w.vg.x = s.x + ox / q * (s.r + 0.3)
+            w.vg.z = s.z + oz / q * (s.r + 0.3) } }
+    if w.tr.kind == 3 && trench(w.vg.z) > 0.05 { let c = bridge_x(w.tr, w.vg.z)
+        w.vg.x = clamp(w.vg.x, c - 1.2, c + 1.2) }
+    let f = w.floor_at(w.vg.x, w.vg.z)
+    w.vg.y += (f - w.vg.y) * ease(12.0, dt)
+    let ty = if w.vg.v > 0.4 { atan2(0.0 - tx, 0.0 - tz) } else { atan2(w.vg.x - w.pl.x, w.vg.z - w.pl.z) }
+    w.vg.yaw = wrap_pi(w.vg.yaw + wrap_pi(ty - w.vg.yaw) * ease(4.5, dt))
+    w.vg.ph += w.vg.v * dt * w.mo.cadence(1, w.vg.v)
+    w.vg.amp += (fmin(w.vg.v * 0.16, 0.62) - w.vg.amp) * ease(6.0, dt)
+}
+
+fn World.encounters(mut w: World, dt: f32, n: Input) {
+    w.near = -1
+    for i in 0..w.pt.len() {
+        let p = w.pt[i]
+        let open = i == 0 || w.pt[i - 1].done
+        w.pt[i].glow += ((if p.done { 1.0 } else if open { 0.45 } else { 0.0 }) - p.glow) * ease(1.5, dt)
+        if p.done || !open || w.state != 0 { continue }
+        let d = hyp(p.x - w.pl.x, p.z - w.pl.z)
+        if p.kind == ENDURE {
+            if d < p.r {
+                w.endure += dt
+                if w.endure > 14.0 { w.finish_point(i) }
+            }
+            continue
+        }
+        if d < p.r {
+            w.near = i.to_i32()
+                if n.act {
+                if p.kind == RIDE { w.board(i) } else { w.finish_point(i) }
+            }
+        }
+    }
+    let z = 0.0 - w.tr.len
+    if w.next_pt() < 0 && w.state == 0 && hyp(path_x(w.tr, z) - w.pl.x, z - w.pl.z) < 4.0 {
+        w.near = 99
+        if n.act { w.ev = w.ev | EV_DONE
+            w.state = 3 }
+    }
+}
+
+fn World.board(mut w: World, i: u64) {
+    w.state = 1
+    w.ride_t = 0.0
+    w.ride_p = i.to_i32()
+    w.ride_m = w.pt[i].inst
+    w.ev = w.ev | EV_RIDE
+    w.ev_i = i.to_i32()
+}
+
+/// Rides: 1 a boat, 2 the centaur, 3 Geryon's descent, 4 the hand of Antaeus, 5 down the fell of Lucifer.
+fn World.ride(mut w: World, dt: f32, n: Input) {
+    let i = w.ride_p.to_u64()
+    let p = w.pt[i]
+    w.ride_t += dt / w.ride_d
+    let u = sat(w.ride_t)
+    let s = step01(0.0, 1.0, u)
+    let end = if i + 1 < w.pt.len() { w.pt[i + 1].z + 9.0 } else { 0.0 - w.tr.len + 7.0 }
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let z: f32 = 0.0
+    let yaw: f32 = 0.0
+    let roll: f32 = 0.0
+    let pit: f32 = 0.0
+    let m = w.ride_m
+    w.pl.stun = clamp(w.pl.stun + n.mx * dt * 1.8, -2.4, 2.4)
+    if w.ride_k == 1 {
+        z = mix(p.z - 3.0, end, s)
+        x = path_x(w.tr, z) + sin(u * 9.0) * 0.8 * sin(u * 3.14159) + w.pl.stun * sin(u * 3.14159)
+        y = w.md.liq_y + 0.1 + sin(w.t * 1.3) * 0.06
+        roll = sin(w.t * 1.1) * 0.05 - n.mx * 0.08
+        pit = sin(w.t * 0.9) * 0.03
+    }
+    if w.ride_k == 2 {
+        z = mix(p.z, end, s)
+        x = path_x(w.tr, z) + w.pl.stun * sin(u * 3.14159)
+        y = fmax(w.floor_at(x, z), w.md.liq_y - 0.75) + fabs(sin(w.t * 5.2)) * 0.07
+        yaw = atan2(path_x(w.tr, z) - path_x(w.tr, z - 1.0), 1.0)
+    }
+    if w.ride_k == 3 {
+        // A slow wheel down into the dark.
+        let a = u * 15.0
+        let e = step01(0.8, 1.0, u)
+        let r = 25.0 * step01(0.0, 0.12, u) * (1.0 - e)
+        z = mix(p.z - 12.0 - u * 15.0, end, e) - r * (1.0 - cos(a))
+        x = path_x(w.tr, p.z) + r * sin(a) + w.pl.stun * 2.0
+        let floor_y = w.floor_at(path_x(w.tr, end), end)
+        y = mix(w.floor_at(p.x, p.z) + 0.4, floor_y, s) + sin(w.t * 0.9) * 0.5 * (1.0 - e)
+        yaw = 0.0 - a * step01(0.0, 0.12, u) * (1.0 - e)
+        roll = (0.28 * step01(0.05, 0.2, u) + n.mx * 0.15) * (1.0 - e)
+        pit = -0.1
+    }
+    if w.ride_k == 4 {
+        z = mix(p.z, end, s)
+        x = mix(p.x, path_x(w.tr, end), s)
+        y = mix(w.floor_at(p.x, p.z), w.floor_at(path_x(w.tr, end), end), step01(0.35, 1.0, u)) + sin(sat(u * 1.6) * 3.14159) * 5.0
+    }
+    if w.ride_k == 5 {
+        // At the centre of the earth, down turns into up.
+        z = mix(p.z - 9.4 * step01(0.0, 0.14, u), end, step01(0.75, 1.0, u))
+        x = mix(p.x, path_x(w.tr, end), step01(0.75, 1.0, u))
+        let h0 = w.floor_at(p.x, p.z)
+        y = h0 + 4.5 * sin(sat(u * 1.25) * 3.14159) - 1.0 * sin(u * 3.14159)
+        w.invert = step01(0.35, 0.65, u) * 6.2831853
+    }
+    if m >= 0 {
+        let k = m.to_u64()
+        w.it[k].x = x
+        w.it[k].z = z
+        w.it[k].y = y
+        w.it[k].yaw = yaw
+        w.it[k].roll = roll
+        w.it[k].pitch = pit
+        if w.ride_k == 2 { w.it[k].amp = 0.5
+            w.it[k].ph = w.t * 7.0 }
+        if w.ride_k == 1 && k + 1 < w.it.len() {
+            // The ferryman rides at the stern.
+            w.it[k + 1].x = x + 0.0
+            w.it[k + 1].z = z + 1.9
+            w.it[k + 1].y = y + 0.12
+            w.it[k + 1].yaw = 0.0
+            w.it[k + 1].pa = 0.35 + sin(w.t * 1.6) * 0.3
+        }
+    }
+    let c = cos(yaw)
+    let q = sin(yaw)
+    let ox: f32 = 0.0
+    let oz: f32 = 0.0
+    let oy: f32 = 0.1
+    let vx: f32 = 0.35
+    let vz: f32 = -1.5
+    let vy: f32 = 0.1
+    if w.ride_k == 1 { oz = -0.1
+        ox = -0.15 }
+    if w.ride_k == 2 { oy = 0.55
+        oz = 0.35
+        vx = 1.9
+        vz = -0.5
+        vy = 0.0 }
+    if w.ride_k == 3 { oy = 1.55
+        oz = -0.4
+        vx = 0.0
+        vz = 0.75
+        vy = 1.5 }
+    if w.ride_k >= 4 { vx = 0.85
+        vz = -0.3 }
+    w.pl.x = x + ox * c + oz * q
+    w.pl.z = z - ox * q + oz * c
+    w.pl.y = y + oy
+    w.pl.yaw = yaw
+    w.pl.amp = 0.0
+    w.vg.x = x + vx * c + vz * q
+    w.vg.z = z - vx * q + vz * c
+    w.vg.y = if w.ride_k == 2 { w.floor_at(w.vg.x, w.vg.z) } else { y + vy }
+    w.vg.yaw = yaw
+    if w.ride_t >= 1.0 {
+        w.state = 0
+        w.pl.stun = 0.0
+        w.invert = 0.0
+        w.pl.vx = 0.0
+        w.pl.vz = 0.0
+        w.ev = w.ev | EV_LAND
+        w.pl.z = end - 2.4
+        w.pl.x = path_x(w.tr, w.pl.z)
+        w.vg.z = end - 4.5
+        w.vg.x = path_x(w.tr, w.vg.z) + 1.0
+        if w.ride_k == 5 { w.stars() }
+        w.finish_point(i)
+    }
+}
+
+fn World.hazards(mut w: World, dt: f32) {
+    if w.cam.intro > 0.0 || w.state == 3 { return }
+    let live = w.state == 0
+    for i in 0..w.hz.len() {
+        let h = w.hz[i]
+        if !h.on { continue }
+        if h.till >= 0 && h.till.to_u64() < w.pt.len() && w.pt[h.till.to_u64()].done { w.hz[i].on = false
+            continue }
+        let dx = w.pl.x - h.x
+        let dz = w.pl.z - h.z
+        w.hz[i].t += dt
+        if h.k == BEAST {
+            let k = h.inst.to_u64()
+            let b = w.it[k]
+            let ex = w.pl.x - b.x
+            let ez = w.pl.z - b.z
+            let d = hyp(ex, ez)
+            let hunt = live && hyp(dx, dz) < h.hx && w.pl.stun <= 0.0
+            let tx = h.x + sin(w.t * 0.4 + h.ph) * h.hz
+            let tz = h.z + cos(w.t * 0.33 + h.ph) * h.hz * 0.6
+            let sp = h.sp * 0.35
+            if hunt { tx = w.pl.x
+                tz = w.pl.z
+                sp = h.sp }
+            let gx = tx - b.x
+            let gz = tz - b.z
+            let l = hyp(gx, gz)
+            if l > 0.5 {
+                w.it[k].x += gx / l * sp * dt
+                w.it[k].z += gz / l * sp * dt
+                let ya = atan2(0.0 - gx, 0.0 - gz)
+                w.it[k].yaw = wrap_pi(b.yaw + wrap_pi(ya - b.yaw) * ease(5.0, dt))
+            }
+            w.it[k].y = w.floor_at(w.it[k].x, w.it[k].z)
+            w.it[k].ph += sp * dt * 3.0
+            w.it[k].amp = 0.16 + sp * 0.12
+            w.it[k].pb = if hunt { -0.12 } else { 0.18 }
+            if live && d < h.r {
+                w.damage(0.24)
+                w.knock(b.x, b.z, 9.0)
+                w.it[k].x -= ex / fmax(d, 0.1) * 2.6
+                w.it[k].z -= ez / fmax(d, 0.1) * 2.6
+            }
+        }
+        if h.k == ROLLER {
+            // Great weights rolled across the way and back again.
+            let k = h.inst.to_u64()
+            let o = sin(w.t * h.sp + h.ph) * h.hx
+            let x = h.x + o
+            w.it[k].roll -= (x - w.it[k].x) / fmax(h.r, 0.3)
+            w.it[k].x = x
+            w.it[k].y = w.floor_at(x, h.z) + h.r * 0.86
+            if live && hyp(w.pl.x - x, dz) < h.r + 0.45 { w.damage(0.2)
+                w.knock(x, h.z, 8.0) }
+        }
+        if h.k == RAIN {
+            // Slow flakes of fire, each marked on the ground before it lands.
+            let per = h.sp
+            let c = std.f32.floor(w.hz[i].t / per + h.ph)
+            let u = w.hz[i].t / per + h.ph - c
+            let a = hash3(c.to_i32(), i.to_i32(), 1)
+            let b = hash3(c.to_i32(), i.to_i32(), 2)
+            if h.st != c.to_u32() {
+                w.hz[i].st = c.to_u32()
+                w.hz[i].x = w.pl.x + (a - 0.5) * h.hx
+                w.hz[i].z = w.pl.z - 1.5 + (b - 0.5) * h.hz
+            }
+            let fx = w.hz[i].x
+            let fz = w.hz[i].z
+            let y = w.floor_at(fx, fz)
+            w.marks.push(Flame { x: fx, y: y + (1.0 - u) * 11.0, z: fz, h: 0.7, w: 0.3, hue: 0.0, seed: a * 40.0 })
+            if u > 0.93 {
+                w.marks.push(Flame { x: fx, y: y - 0.1, z: fz, h: 1.7, w: 1.1, hue: 0.0, seed: b * 40.0 })
+                if live && hyp(w.pl.x - fx, w.pl.z - fz) < h.r { w.damage(dt * 2.4) }
+            }
+        }
+        if h.k == SWEEP {
+            // An arm or lash turning about its bearer.
+            let a = w.t * h.sp + h.ph
+            let k = h.inst.to_u64()
+            w.it[k].yaw = a
+            w.it[k].pa = 1.35
+            let bx = 0.0 - sin(a)
+            let bz = 0.0 - cos(a)
+            let al = dx * bx + dz * bz
+            let ac = fabs(dx * bz - dz * bx)
+            if live && al > 0.0 && al < h.r && ac < 0.55 && w.pl.stun <= 0.0 { w.damage(0.2)
+                w.knock(h.x, h.z, 7.0) }
+        }
+        if h.k == GAZE {
+            // Looking toward the Gorgon turns the watcher to stone.
+            let d = fmax(hyp(dx, dz), 0.1)
+            let fx = 0.0 - sin(w.cam.yaw)
+            let fz = 0.0 - cos(w.cam.yaw)
+            let see = (fx * (0.0 - dx) + fz * (0.0 - dz)) / d
+            let up = w.endure > 0.0 && w.endure < 14.0
+            if h.inst >= 0 { let k = h.inst.to_u64()
+                w.it[k].hide = !up }
+            if live && up && w.endure > 3.0 && see > 0.5 { w.damage(dt * 0.36 * (see - 0.3))
+                w.hz[i].st = 1 } else { w.hz[i].st = 0 }
+        }
+        if h.k == WATCH {
+            // A demon on patrol: keep out of the light it casts before it.
+            let k = h.inst.to_u64()
+            let o = sin(w.t * h.sp + h.ph)
+            let v = cos(w.t * h.sp + h.ph)
+            w.it[k].x = h.x + o * h.hx
+            w.it[k].z = h.z + sin(w.t * h.sp * 0.7 + h.ph) * h.hz
+            w.it[k].y = w.floor_at(w.it[k].x, w.it[k].z)
+            let ya: f32 = if v > 0.0 { -1.5708 } else { 1.5708 }
+            w.it[k].yaw = wrap_pi(w.it[k].yaw + wrap_pi(ya - w.it[k].yaw) * ease(3.0, dt))
+            w.it[k].ph += dt * h.sp * h.hx * 2.6 * fabs(v)
+            w.it[k].amp = 0.5 * fabs(v)
+            let fx = 0.0 - sin(w.it[k].yaw)
+            let fz = 0.0 - cos(w.it[k].yaw)
+            let ex = w.pl.x - w.it[k].x
+            let ez = w.pl.z - w.it[k].z
+            let d = hyp(ex, ez)
+            let seen = live && d < h.r && (fx * ex + fz * ez) > d * 0.72
+            if seen { w.damage(dt * 0.5)
+                w.hz[i].st = 1 } else { w.hz[i].st = 0 }
+            if live && d < 1.1 { w.damage(0.22)
+                w.knock(w.it[k].x, w.it[k].z, 8.0) }
+        }
+        if h.k == GEYSER {
+            let u = std.f32.fract(w.hz[i].t / h.sp + h.ph)
+            let up = step01(0.55, 0.66, u) * (1.0 - step01(0.9, 1.0, u))
+            let hint = step01(0.35, 0.55, u)
+            if hint > 0.01 { w.marks.push(Flame { x: h.x, y: w.floor_at(h.x, h.z) - 0.1, z: h.z, h: 0.4 * hint + 4.6 * up, w: 0.5 + 0.9 * up, hue: 0.0, seed: h.ph * 9.0 }) }
+            if live && up > 0.5 && hyp(dx, dz) < h.r { w.damage(dt * 1.1) }
+        }
+        if h.k == RUSHER {
+            let k = h.inst.to_u64()
+            let u = std.f32.fract(w.hz[i].t / h.sp + h.ph)
+            let z = h.z + (u - 0.5) * 2.0 * h.hz
+            let x = path_x(w.tr, z) + h.hx + sin(u * 20.0) * 0.6
+            w.it[k].x = x
+            w.it[k].z = z
+            w.it[k].y = w.floor_at(x, z)
+            w.it[k].yaw = 3.14159
+            w.it[k].ph = w.t * 13.0
+            w.it[k].amp = 0.95
+            if live && hyp(w.pl.x - x, w.pl.z - z) < h.r { w.damage(0.22)
+                w.knock(x, z, 9.0) }
+        }
+    }
+}
+
+fn World.animate(mut w: World, dt: f32) {
+    for i in 0..w.it.len() {
+        let a = w.it[i].act
+        if a == STILL { continue }
+        let v = w.it[i]
+        if a == BREATHE { w.it[i].ph += dt * 1.1 * v.spd
+            if v.amp == 0.0 { w.it[i].amp = 0.035 } }
+        if a == FLAP { w.it[i].ph += dt * v.spd
+            w.it[i].ds = 0.35 }
+        if a == ORBIT {
+            let an = v.ph + w.t * v.q3
+            let x = v.q0 + sin(an) * v.q2
+            let z = v.q1 + cos(an) * v.q2
+            w.it[i].x = x
+            w.it[i].z = z
+            w.it[i].yaw = an + (if v.q3 > 0.0 { -1.5708 } else { 1.5708 })
+            if v.q4 > 0.0 {
+                w.it[i].y = v.q4 + sin(w.t * 0.9 + v.ph * 3.0) * v.q5
+                w.it[i].roll = sin(w.t * 1.3 + v.ph) * 0.35
+                w.it[i].pitch = -1.15 + sin(w.t * 0.8 + v.ph * 2.0) * 0.25
+            } else {
+                w.it[i].y = w.floor_at(x, z)
+                w.it[i].amp = clamp(fabs(v.q3) * v.q2 * 0.16, 0.1, 0.9)
+            }
+        }
+        if a == PACE {
+            let o = sin(w.t * v.q2 / fmax(v.q1, 0.1) + v.ph)
+            let c = cos(w.t * v.q2 / fmax(v.q1, 0.1) + v.ph)
+            w.it[i].z = v.q0 + o * v.q1
+            w.it[i].y = w.floor_at(v.x, w.it[i].z) + v.q4
+            let ya: f32 = if c > 0.0 { 3.14159 } else { 0.0 }
+            w.it[i].yaw = wrap_pi(v.yaw + wrap_pi(ya - v.yaw) * ease(3.0, dt))
+            w.it[i].amp = 0.45 * fabs(c)
+        }
+        if a == CROSS {
+            let o = sin(w.t * v.q2 / fmax(v.q1, 0.1) + v.ph)
+            let c = cos(w.t * v.q2 / fmax(v.q1, 0.1) + v.ph)
+            w.it[i].x = v.q0 + o * v.q1
+            w.it[i].y = w.floor_at(w.it[i].x, v.z) + v.q4
+            let ya: f32 = if c > 0.0 { -1.5708 } else { 1.5708 }
+            w.it[i].yaw = wrap_pi(v.yaw + wrap_pi(ya - v.yaw) * ease(3.0, dt))
+            w.it[i].amp = 0.4 * fabs(c)
+        }
+        if a == RISE {
+            let k = v.q1.to_u64()
+            if k < w.pt.len() && w.pt[k].done && v.q2 < 1.0 {
+                w.it[i].q2 += dt * 0.4
+                w.it[i].y += dt * 0.4 * v.q0
+            }
+            w.it[i].ph += dt
+        }
+        if a == BESIDE {
+            let z = w.pl.z - 0.4
+            w.it[i].z += (z - v.z) * ease(1.8, dt)
+            w.it[i].x = path_x(w.tr, w.it[i].z) + v.q0
+            w.it[i].y = ground(w.tr, w.it[i].x, w.it[i].z)
+            let s = fabs(z - v.z)
+            w.it[i].amp = clamp(s * 0.3, 0.03, 0.5)
+            w.it[i].yaw = if s > 0.5 { 0.0 } else { atan2(w.it[i].x - w.pl.x, w.it[i].z - w.pl.z) }
+        }
+        if v.m == BERTRAN { w.it[i].pa = 0.95 }
+    }
+}
+
+fn World.camera(mut w: World, dt: f32, n: Input) {
+    if w.cam.intro > 0.0 { w.cam.intro = fmax(w.cam.intro - dt / 6.5, 0.0) }
+    let far: f32 = if w.state == 1 { if w.ride_k == 3 { 9.5 } else { 6.6 } } else { 4.1 }
+    w.cam.dist += (far - w.cam.dist) * ease(1.6, dt)
+    // With hands off the view, settle gently behind the walker.
+    if fabs(n.lx) + fabs(n.ly) < 0.0005 {
+        let rate: f32 = if w.state == 1 { 1.4 } else if n.auto { 0.9 } else { 0.55 * w.pl.amp }
+        if w.revers { rate = 0.0 }
+        let want = if n.auto && w.near >= 0 && w.near < 90 && w.state == 0 { let p = w.pt[w.near.to_u64()]
+            atan2(w.pl.x - p.x, w.pl.z - p.z) } else { w.pl.yaw }
+        if !(w.endure > 0.0 && w.endure < 14.0) { w.cam.yaw = wrap_pi(w.cam.yaw + wrap_pi(want - w.cam.yaw) * ease(rate, dt)) }
+        w.cam.pitch += (0.13 - w.cam.pitch) * ease(rate * 0.6, dt)
+        if n.auto && w.endure > 0.0 && w.endure < 14.0 { w.cam.yaw = wrap_pi(w.cam.yaw + wrap_pi(3.1 - w.cam.yaw) * ease(3.0, dt)) }
+    }
+    let sy = sin(w.cam.yaw)
+    let cy = cos(w.cam.yaw)
+    let cp = cos(w.cam.pitch)
+    let hx = w.pl.x + cy * 0.42
+    let hz = w.pl.z - sy * 0.42
+    let hy = w.pl.y + 1.62
+    let d = w.cam.dist
+    // Never film from inside a boulder: step closer until the view is clear.
+    if w.state != 1 {
+        for q in 0..6 {
+            let hit = false
+            for i in 0..w.so.len() { let s = w.so[i]
+                if hyp(hx + sy * cp * d - s.x, hz + cy * cp * d - s.z) < s.r * 1.45 + 0.35 { hit = true } }
+            if !hit || d < 1.5 { break }
+            d *= 0.84
+        }
+    }
+    let x = hx + sy * cp * d
+    let z = hz + cy * cp * d
+    let y = hy + sin(w.cam.pitch) * d + 0.25
+    y = fmax(y, w.floor_at(x, z) + 0.45)
+    let tx = hx - sy * 3.0
+    let tz = hz - cy * 3.0
+    let ty = hy - w.cam.pitch * 1.4 + 0.1
+    if w.cam.intro > 0.0 {
+        // Open on the far view, then sweep home to the traveller's shoulder.
+        let u = step01(0.0, 0.9, w.cam.intro)
+        let az = 0.0 - w.tr.len * 0.34
+        let ax = path_x(w.tr, az) - 8.0
+        let ay = fmax(w.floor_at(ax, az), w.floor_at(0.0, 0.0)) + 8.5
+        x = mix(x, ax, u)
+        y = mix(y, ay, u) + sin(u * 3.14159) * 2.0
+        z = mix(z, az, u)
+        y = fmax(y, w.floor_at(x, z) + 1.4)
+        let g = 0.0 - w.tr.len * 0.8
+        tx = mix(tx, path_x(w.tr, g), u)
+        ty = mix(ty, w.floor_at(path_x(w.tr, g), g) + 5.0, u)
+        tz = mix(tz, g, u)
+    }
+    // Held in the hand: a slow drift, and a small lift with each step.
+    let b = w.pl.amp * 0.034
+    y += sin(w.t * 0.83) * 0.012 + sin(w.t * 1.71 + 1.0) * 0.006 + fabs(sin(w.pl.ph)) * b
+    x += sin(w.t * 0.61 + 2.0) * 0.012 + sin(w.pl.ph) * b * 0.45 * cy
+    ty += sin(w.t * 0.71) * 0.016 + fabs(sin(w.pl.ph + 0.3)) * b * 0.7
+    tx += sin(w.t * 0.53) * 0.02
+    let k = if w.cam.intro > 0.0 { 1.0 } else { ease(11.0, dt) }
+    w.cam.x += (x - w.cam.x) * k
+    w.cam.y += (y - w.cam.y) * k
+    w.cam.z += (z - w.cam.z) * k
+    w.cam.tx += (tx - w.cam.tx) * k
+    w.cam.ty += (ty - w.cam.ty) * k
+    w.cam.tz += (tz - w.cam.tz) * k
+}

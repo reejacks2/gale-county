@@ -13,6 +13,10 @@ There is nothing to install or build.
 
 It needs WebGL 2 and lowers its own detail when frames run slow. Progress is saved in the browser you play in.
 
+## Also in this repo: Inferno
+
+[`inferno/`](inferno/) is a separate game: Dante's *Inferno*, all 34 cantos. [Play it here](https://reejacks2.github.io/gale-county/inferno/).
+
 ## Controls
 
 | | Keyboard | Touch |

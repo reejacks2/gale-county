@@ -1,0 +1,148 @@
+/// Recorded human movement. The page hands over the joints of real walkers; the cloth hangs from them.
+namespace inferno
+
+pub const JN: u64 = 21
+pub const J_ROOT: u64 = 0
+pub const J_CHEST: u64 = 2
+pub const J_NECK: u64 = 3
+pub const J_ARML: u64 = 5
+pub const J_ARMR: u64 = 9
+pub const J_LEGL: u64 = 13
+pub const J_LEGR: u64 = 17
+
+/// a: joint positions, frame after frame. tab: start and frame count of walk, run and rest for each traveller.
+pub struct Moves { pub a: Vec<f32>, pub tab: Vec<u64>, pub stride: Vec<f32>, pub rest: Vec<f32> }
+pub fn no_moves() -> Moves { Moves { a: [], tab: [], stride: [1.72, 2.6, 1.72, 2.6], rest: [10.0, 10.0] } }
+
+pub fn walk_w(am: f32) -> f32 { step01(0.05, 0.3, am) }
+pub fn run_w(am: f32) -> f32 { step01(0.46, 0.6, am) }
+/// Radians of stride for each metre covered.
+pub fn Moves.cadence(m: Moves, who: u64, v: f32) -> f32 { 6.2831853 / mix(m.stride[who * 2] * 1.16, m.stride[who * 2 + 1] * 1.1, step01(2.9, 3.8, v)) }
+
+fn Moves.add_clip(m: Moves, who: u64, clip: u64, u: f32, w: f32, mut out: Vec<V3>) {
+    if w < 0.001 { return }
+    let n = m.tab[(who * 3 + clip) * 2 + 1]
+    let s = m.tab[(who * 3 + clip) * 2]
+    let x = std.f32.fract(u) * n.to_f32()
+    let i = std.num.min(x.to_u64(), n - 1)
+    let f = x - i.to_f32()
+    let a = s + i * JN * 3
+    let b = s + (i + 1) % n * JN * 3
+    for j in 0..JN {
+        let k = j * 3
+        out[j] = add(out[j], v3(mix(m.a[a + k], m.a[b + k], f) * w, mix(m.a[a + k + 1], m.a[b + k + 1], f) * w, mix(m.a[a + k + 2], m.a[b + k + 2], f) * w))
+    }
+}
+/// The skeleton at this instant, blended exactly as the painter blends it.
+pub fn Moves.at(m: Moves, who: u64, ph: f32, am: f32, t: f32) -> Vec<V3> {
+    let o: Vec<V3> = Vec.filled(JN, v3(0.0, 0.0, 0.0))
+    if m.tab.is_empty() { return stand_in() }
+    let w = walk_w(am)
+    let r = run_w(am)
+    m.add_clip(who, 2, t / m.rest[who], 1.0 - w, mut o)
+    m.add_clip(who, 0, ph / 6.2831853, w * (1.0 - r), mut o)
+    m.add_clip(who, 1, ph / 6.2831853, w * r, mut o)
+    o
+}
+/// A plain standing figure, for tests and for a page that sent no recordings.
+fn stand_in() -> Vec<V3> {
+    let o: Vec<V3> = [v3(0.0, 0.95, 0.0), v3(0.0, 1.05, 0.0), v3(0.0, 1.18, 0.0), v3(0.0, 1.48, 0.0), v3(0.0, 1.56, 0.0)]
+    for k in 0..2 { let q: f32 = if k == 0 { -1.0 } else { 1.0 }
+        o.push(v3(q * 0.17, 1.4, 0.0))
+        o.push(v3(q * 0.21, 1.12, 0.02))
+        o.push(v3(q * 0.22, 0.88, -0.06))
+        o.push(v3(q * 0.22, 0.79, -0.09)) }
+    for k in 0..2 { let q: f32 = if k == 0 { -1.0 } else { 1.0 }
+        o.push(v3(q * 0.09, 0.92, 0.0))
+        o.push(v3(q * 0.1, 0.5, -0.01))
+        o.push(v3(q * 0.1, 0.08, 0.02))
+        o.push(v3(q * 0.1, 0.03, -0.18)) }
+    o
+}
+
+pub fn body_from(j: Vec<V3>, o: V3, yaw: f32, n_neck: u64, n_arm: u64) -> Body {
+    let c = cos(yaw)
+    let s = sin(yaw)
+    let g: Vec<V3> = []
+    for i in 0..JN { g.push(turn(o, c, s, j[i].x, j[i].y, j[i].z)) }
+    let caps: Vec<Cap> = []
+    let hips = mul(add(g[J_LEGL], g[J_LEGR]), 0.5)
+    let sh = mul(add(g[J_ARML], g[J_ARMR]), 0.5)
+    let up = norm(sub(g[J_NECK], g[J_CHEST]))
+    let side = norm(sub(g[J_ARMR], g[J_ARML]))
+    let fw = norm(cross(up, side))
+    caps.push(Cap { a: add(g[J_ROOT], mul(up, 0.02)), b: add(g[J_CHEST], mul(up, 0.06)), r: 0.112 })
+    caps.push(Cap { a: mix3(hips, g[J_LEGL], 0.7), b: mix3(hips, g[J_LEGR], 0.7), r: 0.122 })
+    let bust = add(mix3(g[J_CHEST], sh, 0.62), mul(fw, -0.01))
+    caps.push(Cap { a: add(bust, mul(side, -0.075)), b: add(bust, mul(side, 0.075)), r: 0.116 })
+    caps.push(Cap { a: mix3(sh, g[J_ARML], 0.72), b: mix3(sh, g[J_ARMR], 0.72), r: 0.062 })
+    let nb = add(g[J_NECK], mul(up, -0.035))
+    caps.push(Cap { a: nb, b: mix3(sh, g[J_ARML], 0.86), r: 0.052 })
+    caps.push(Cap { a: nb, b: mix3(sh, g[J_ARMR], 0.86), r: 0.052 })
+    for k in 0..2 {
+        let b = if k == 0 { J_LEGL } else { J_LEGR }
+        caps.push(Cap { a: g[b], b: g[b + 1], r: 0.076 })
+        caps.push(Cap { a: g[b + 1], b: g[b + 2], r: 0.056 })
+        caps.push(Cap { a: g[b + 2], b: g[b + 3], r: 0.045 })
+    }
+    let neck: Vec<V3> = []
+    let nc = add(g[J_NECK], mul(up, 0.022))
+    for i in 0..n_neck {
+        let a = i.to_f32() / n_neck.to_f32() * 6.2831853
+        neck.push(add(nc, add(mul(side, sin(a) * 0.076), add(mul(fw, 0.0 - cos(a) * 0.078 + 0.002), mul(up, cos(a) * 0.016)))))
+    }
+    let al: Vec<Cap> = []
+    let ar: Vec<Cap> = []
+    let rl: Vec<V3> = []
+    let rr: Vec<V3> = []
+    for k in 0..2 {
+        let b = if k == 0 { J_ARML } else { J_ARMR }
+        let z = Cap { a: mix3(g[b], add(sh, mul(up, 0.012)), 0.52), b: g[b], r: 0.05 }
+        let u = Cap { a: g[b], b: g[b + 1], r: 0.05 }
+        let v = Cap { a: g[b + 1], b: g[b + 2], r: 0.037 }
+        let w = Cap { a: g[b + 2], b: add(g[b + 3], mul(sub(g[b + 3], g[b + 2]), 0.7)), r: 0.036 }
+        let d = norm(sub(mix3(u.a, u.b, 0.25), z.a))
+        let e1 = norm(cross(d, fw))
+        let e2 = cross(d, e1)
+        for i in 0..n_arm {
+            let t = i.to_f32() / n_arm.to_f32() * 6.2831853
+            let p = add(add(z.a, mul(d, 0.012)), add(mul(e1, cos(t) * 0.062), mul(e2, sin(t) * 0.062)))
+            if k == 0 { rl.push(p) } else { rr.push(p) }
+        }
+        if k == 0 { al.push(z)
+            al.push(u)
+            al.push(v)
+            al.push(w) } else { ar.push(z)
+            ar.push(u)
+            ar.push(v)
+            ar.push(w) }
+    }
+    Body { caps: caps, neck: neck, arm_l: rl, arm_r: rr, al: al, ar: ar }
+}
+
+/// Models drawn from scans and real bodies rather than sculpted here.
+pub fn real_reach(m: u32) -> f32 {
+    match m {
+        1 | 2 | 3 | 4 | 5 | 6 | 18 | 24 | 25 | 26 | 27 | 28 | 29 | 50 | 53 => 1.1,
+        30 | 31 | 47 => 1.9,
+        42 => 1.2,
+        33 => 6.0,
+        34 => 3.2,
+        46 => 0.4,
+        48 => 0.5,
+        10 | 13 | 14 => 1.6,
+        16 => 2.0,
+        19 => 2.6,
+        _ => 0.0,
+    }
+}
+
+test "the stand-in keeps its feet on the ground" {
+    let m = no_moves()
+    let j = m.at(0, 0.0, 0.0, 0.0)
+    assert j.len() == JN
+    assert j[J_LEGL + 2].y < 0.1
+    let b = body_from(j, v3(0.0, 0.0, 0.0), 0.0, 8, 6)
+    assert b.neck.len() == 8
+    assert b.neck[0].y > 1.4
+}

@@ -1,0 +1,508 @@
+/// World state: terrain, placed things, lights, encounters and hazards.
+namespace inferno
+
+/// What a placed thing does on its own.
+pub const STILL: u32 = 0
+pub const BREATHE: u32 = 1
+/// Circle (q0,q1) at radius q2, angular speed q3, height q4, bob q5.
+pub const ORBIT: u32 = 2
+/// Pace between two ends along z: centre q0, half length q1, speed q2.
+pub const PACE: u32 = 3
+/// Pace along x: centre q0, half length q1, speed q2.
+pub const CROSS: u32 = 4
+/// Rises by q0 when encounter q1 is done.
+pub const RISE: u32 = 5
+/// Keeps q0 metres beside the walker (Brunetto).
+pub const BESIDE: u32 = 6
+pub const FLAP: u32 = 7
+
+@derive(Copy)
+pub struct Inst {
+    pub m: u32
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub s: f32
+    pub yaw: f32
+    pub pitch: f32
+    pub roll: f32
+    pub ph: f32
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub e: f32
+    pub amp: f32
+    pub pa: f32
+    pub pb: f32
+    pub ds: f32
+    pub spd: f32
+    pub act: u32
+    pub q0: f32
+    pub q1: f32
+    pub q2: f32
+    pub q3: f32
+    pub q4: f32
+    pub q5: f32
+    pub hide: bool
+}
+
+@derive(Copy)
+pub struct Light { pub x: f32, pub y: f32, pub z: f32, pub rad: f32, pub r: f32, pub g: f32, pub b: f32, pub flick: f32 }
+
+@derive(Copy)
+pub struct Flame { pub x: f32, pub y: f32, pub z: f32, pub h: f32, pub w: f32, pub hue: f32, pub seed: f32 }
+
+/// An encounter: somewhere Dante stops, and something happens.
+@derive(Copy)
+pub struct Pt { pub x: f32, pub z: f32, pub r: f32, pub kind: u32, pub inst: i32, pub done: bool, pub glow: f32 }
+
+pub const LISTEN: u32 = 0
+pub const RIDE: u32 = 1
+/// Stand fast until a timer runs out (Medusa).
+pub const ENDURE: u32 = 2
+pub const SUMMON: u32 = 3
+
+/// Hazards.
+pub const BEAST: u32 = 1
+pub const ROLLER: u32 = 2
+pub const RAIN: u32 = 3
+pub const SWEEP: u32 = 4
+pub const GAZE: u32 = 5
+pub const WATCH: u32 = 6
+pub const GEYSER: u32 = 7
+pub const RUSHER: u32 = 8
+
+@derive(Copy)
+pub struct Haz { pub k: u32, pub x: f32, pub z: f32, pub hx: f32, pub hz: f32, pub r: f32, pub sp: f32, pub t: f32, pub ph: f32, pub inst: i32, pub on: bool, pub st: u32, pub till: i32 }
+
+@derive(Copy)
+pub struct Solid { pub x: f32, pub z: f32, pub r: f32 }
+
+/// The look of one canto.
+pub struct Mood {
+    pub sky: V3
+    pub hor: V3
+    pub fog: V3
+    pub dens: f32
+    pub key: V3
+    pub keyc: V3
+    pub amb_u: V3
+    pub amb_d: V3
+    pub ink: f32
+    pub expo: f32
+    pub sky_kind: f32
+    /// 0 none, 1 embers, 2 rain, 3 fire flakes, 4 wind debris, 5 snow, 6 motes, 7 ash.
+    pub part: f32
+    pub part_n: f32
+    pub part_c: V3
+    /// 0 none, 1 dark river, 2 boiling blood, 3 swamp, 4 pitch, 5 ice, 6 clear stream.
+    pub liq: f32
+    pub liq_y: f32
+    pub ground: V3
+    pub ground2: V3
+    pub cloud: f32
+    pub shaft: f32
+}
+
+pub struct Terr {
+    pub kind: u32
+    pub hw: f32
+    pub slope: f32
+    pub left: f32
+    pub right: f32
+    pub blend: f32
+    pub rough: f32
+    pub bend: f32
+    pub len: f32
+    pub big: f32
+}
+
+pub struct World {
+    pub canto: u32
+    pub t: f32
+    pub seed: u32
+    pub md: Mood
+    pub tr: Terr
+    pub it: Vec<Inst>
+    pub li: Vec<Light>
+    pub fl: Vec<Flame>
+    pub pt: Vec<Pt>
+    pub hz: Vec<Haz>
+    pub so: Vec<Solid>
+    pub geo: Geo
+    pub hf: Field
+    pub wd: Wardrobe
+    pub wv: Wardrobe
+    pub fire: Fire
+    pub fine: Vec<V3>
+    pub cvb: Vec<f32>
+    pub cib: Vec<u32>
+    pub tvb: Vec<f32>
+    pub tib: Vec<u32>
+    pub ms: Vec<Mesh>
+    pub used: Vec<bool>
+    pub out: Vec<f32>
+    pub inb: Vec<f32>
+    pub batch: Vec<u32>
+    pub aud: Vec<f32>
+    pub tex: Vec<u8>
+    pub pl: Player
+    pub cam: Cam
+    pub vg: Guide
+    pub wind: f32
+    pub icy: bool
+    pub heavy: f32
+    pub revers: bool
+    pub dark: f32
+    pub ev: u32
+    pub ev_i: i32
+    pub near: i32
+    pub ride_t: f32
+    pub ride_d: f32
+    pub ride_p: i32
+    pub ride_k: u32
+    pub ride_m: i32
+    pub endure: f32
+    pub state: u32
+    pub shake: f32
+    pub hurt: f32
+    pub fade: f32
+    pub angel: f32
+    pub invert: f32
+    pub marks: Vec<Flame>
+    pub shaped: bool
+    pub guided: bool
+    pub mo: Moves
+    pub lampx: V3
+    /// True where the page has a scan to draw in place of the sculpted model.
+    pub real: Vec<bool>
+}
+
+@derive(Copy)
+pub struct Player { pub x: f32, pub y: f32, pub z: f32, pub vx: f32, pub vz: f32, pub yaw: f32, pub ph: f32, pub amp: f32, pub will: f32, pub sx: f32, pub sz: f32, pub stun: f32, pub px: f32, pub pz: f32 }
+@derive(Copy)
+pub struct Cam { pub yaw: f32, pub pitch: f32, pub x: f32, pub y: f32, pub z: f32, pub tx: f32, pub ty: f32, pub tz: f32, pub intro: f32, pub dist: f32 }
+@derive(Copy)
+pub struct Guide { pub x: f32, pub y: f32, pub z: f32, pub yaw: f32, pub ph: f32, pub amp: f32, pub on: bool, pub v: f32, pub wait: i32 }
+
+pub fn World.rnd(mut w: World) -> f32 {
+    w.seed = next_seed(w.seed)
+    (w.seed & 0xfffff).to_f32() / 1048576.0
+}
+pub fn World.rr(mut w: World, a: f32, b: f32) -> f32 { a + (b - a) * w.rnd() }
+
+/// Centre of the path at depth z (z runs from 0 down to -len).
+pub fn path_x(t: Terr, z: f32) -> f32 {
+    let u = clamp(0.0 - z / t.len, 0.0, 1.0)
+    (sin(u * 6.6 + 0.4) - sin(0.4)) * t.bend * sat(0.0 - z / 14.0)
+}
+
+pub fn ground(t: Terr, x: f32, z: f32) -> f32 {
+    let px = path_x(t, z)
+    let dx = x - px
+    let zz = clamp(z, 0.0 - t.len - 12.0, 8.0)
+    let base = zz * t.slope
+    let off = fmax(fabs(dx) - t.hw, 0.0)
+    let side = if dx < 0.0 { t.left } else { t.right }
+    let u = step01(0.0, t.blend, off)
+    let wall = side * u * (0.72 + 0.56 * noise2(x * 0.06 + 4.0, z * 0.06))
+    let rough = (fbm2(x * 0.16, z * 0.16) - 0.47) * t.rough * (0.35 + u * 2.2)
+    let crag = ridge2(x * 0.045 + 3.0, z * 0.045) * t.big * u
+    let h = base + wall + rough + crag
+    // Behind the start and beyond the end the ground rises so the world feels enclosed.
+    if t.kind == 0 { return h }
+    if t.kind == 1 {
+        // The wood: hollow valley, then a hill lit from behind.
+        return h + step01(-46.0, -100.0, z) * 15.0 * fexp(0.0 - x * x / 2600.0)
+    }
+    if t.kind == 2 {
+        // River shore crossing between z = -70 and -128.
+        let bank = step01(-62.0, -70.0, z) * (1.0 - step01(-126.0, -134.0, z))
+        let level = h - base + clamp(z, -62.0, 8.0) * t.slope
+        return mix(level, -9.8 + rough * 0.4, bank)
+    }
+    if t.kind == 3 {
+        // Malebolge: ditches cross the way, spanned by bridges.
+        let d = trench(z)
+        return h - d * 6.5
+    }
+    if t.kind == 4 {
+        // Terraces of a ruined stair.
+        let q = std.f32.floor(z / 5.0) * 5.0
+        return h - base + (q + (z - q) * step01(3.4, 5.0, z - q)) * t.slope
+    }
+    if t.kind == 6 {
+        // A broken bank, then level ground beside the river.
+        return h - base + clamp(z, -48.0, 8.0) * t.slope
+    }
+    if t.kind == 7 {
+        // The great cliff: a lip, then the floor of the pit sixty metres down.
+        return h - step01(-54.0, -74.0, z) * 62.0
+    }
+    if t.kind == 8 {
+        // The well of the giants, and the ice below.
+        return h - step01(-99.0, -106.0, z) * 15.0
+    }
+    if t.kind == 5 {
+        // The brink: ground ends at z = -78.
+        return h - step01(-78.0, -84.0, z) * 60.0
+    }
+    h
+}
+/// 1 inside a ditch, 0 on the bank. Ditch centres sit every 44 m.
+pub fn trench(z: f32) -> f32 {
+    let d: f32 = 100.0
+    for i in 0..3 { d = fmin(d, fabs(z + 34.0 + i.to_f32() * 40.0)) }
+    1.0 - step01(5.5, 8.5, d)
+}
+
+/// Where the bridge nearest to z crosses.
+pub fn bridge_x(t: Terr, z: f32) -> f32 {
+    let best: f32 = 1000.0
+    let x: f32 = 0.0
+    for i in 0..3 { let c = -34.0 - i.to_f32() * 40.0
+        if fabs(z - c) < best { best = fabs(z - c)
+            x = path_x(t, c) } }
+    x
+}
+
+/// Height the walker stands on, bridges included.
+pub const FLOORS: u32 = 0
+pub fn World.floor_at(w: World, x: f32, z: f32) -> f32 {
+    let h = if w.shaped { w.hf.get(x, z) } else { ground(w.tr, x, z) }
+    if w.tr.kind == 3 {
+        for i in 0..3 {
+            let c = -34.0 - i.to_f32() * 40.0
+            let bx = path_x(w.tr, c)
+            if fabs(z - c) < 9.0 && fabs(x - bx) < 1.8 {
+                let u = (c + 9.0 - z) / 18.0
+                h = fmax(h, c * w.tr.slope + sin(u * 3.14159) * 2.4 - 0.12)
+            }
+        }
+    }
+    h
+}
+
+pub fn blank(m: u32) -> Inst {
+    Inst { m: m, x: 0.0, y: 0.0, z: 0.0, s: 1.0, yaw: 0.0, pitch: 0.0, roll: 0.0, ph: 0.0, r: 1.0, g: 1.0, b: 1.0, e: 0.0, amp: 0.0, pa: 0.0, pb: 0.0, ds: 0.0, spd: 1.0, act: STILL, q0: 0.0, q1: 0.0, q2: 0.0, q3: 0.0, q4: 0.0, q5: 0.0, hide: false }
+}
+
+/// Place a thing at path-relative x on the ground.
+pub fn World.put(mut w: World, m: u32, dx: f32, z: f32, s: f32, yaw: f32) -> u64 {
+    let i = blank(m)
+    i.x = path_x(w.tr, z) + dx
+    i.z = z
+    i.y = w.floor_at(i.x, z)
+    i.s = s
+    i.yaw = yaw
+    i.ph = w.rnd() * 6.28
+    if (m >= 1 && m <= 29) || m == CRUCIFIED { i.act = BREATHE }
+    w.it.push(i)
+    w.it.len() - 1
+}
+pub fn World.tint(mut w: World, i: u64, r: f32, g: f32, b: f32) {
+    w.it[i].r = r
+    w.it[i].g = g
+    w.it[i].b = b
+}
+pub fn World.lift(mut w: World, i: u64, y: f32) { w.it[i].y += y }
+pub fn World.solid(mut w: World, i: u64, r: f32) { w.so.push(Solid { x: w.it[i].x, z: w.it[i].z, r: r }) }
+pub fn World.acts(mut w: World, i: u64, a: u32, q0: f32, q1: f32, q2: f32, q3: f32, q4: f32, q5: f32) {
+    w.it[i].act = a
+    w.it[i].q0 = q0
+    w.it[i].q1 = q1
+    w.it[i].q2 = q2
+    w.it[i].q3 = q3
+    w.it[i].q4 = q4
+    w.it[i].q5 = q5
+}
+/// Face a placed thing toward a path-relative spot.
+pub fn World.face(mut w: World, i: u64, dx: f32, z: f32) {
+    let x = path_x(w.tr, z) + dx
+    w.it[i].yaw = atan2(w.it[i].x - x, w.it[i].z - z)
+}
+
+/// Strew n things along the way, between `lo` and `hi` metres outside the path edge.
+pub fn World.strew(mut w: World, m: u32, n: u64, lo: f32, hi: f32, s0: f32, s1: f32) {
+    for i in 0..n {
+        let z = w.rr(0.0 - w.tr.len - 14.0, 14.0)
+        let side: f32 = if w.rnd() < 0.5 { -1.0 } else { 1.0 }
+        let d = w.tr.hw + w.rr(lo, hi)
+        if z > -8.0 && m != TUFT { d += 6.0 }
+        let s = w.rr(s0, s1)
+        if m == ROCK_A || m == ROCK_B { d += s * 0.85 }
+        let k = w.put(m, side * d, z, s, w.rr(0.0, 6.28))
+        w.it[k].act = STILL
+        w.it[k].y -= if m == ROCK_A || m == ROCK_B { (0.16 + 0.35 * step01(0.0, 3.0, d - w.tr.hw)) * s } else { 0.12 * s }
+        let v = w.rr(0.78, 1.14)
+        w.tint(k, v, v, v)
+        if m == ROCK_A || m == ROCK_B || m == SPIRE || m == TREE || m == THORN { if d < w.tr.hw + 7.0 { w.solid(k, 0.75 * s) } }
+    }
+}
+/// A crowd of plain shades.
+pub fn World.crowd(mut w: World, n: u64, x0: f32, x1: f32, z0: f32, z1: f32, act: u32) {
+    for i in 0..n {
+        let z = w.rr(z0, z1)
+        let dx = w.rr(x0, x1)
+        // Nobody stands on a cliff: come down toward the path until the ground will hold you.
+        for q in 0..9 {
+            let x = path_x(w.tr, z) + dx
+            if fabs(ground(w.tr, x + 0.7, z) - ground(w.tr, x - 0.7, z)) + fabs(ground(w.tr, x, z + 0.7) - ground(w.tr, x, z - 0.7)) < 0.75 { break }
+            dx *= 0.82
+        }
+        let k = w.put(CROWD, dx, z, w.rr(0.93, 1.07), w.rr(0.0, 6.28))
+        w.it[k].act = act
+        w.it[k].pa = w.rr(0.0, 0.9)
+        w.it[k].pb = w.rr(0.0, 0.5)
+        w.it[k].amp = 0.12
+        w.it[k].spd = w.rr(0.5, 1.4)
+        let v = w.rr(0.7, 1.1)
+        w.tint(k, v, v * 0.97, v * 0.94)
+        if act == PACE { w.acts(k, PACE, z, w.rr(6.0, 18.0), w.rr(0.9, 1.9), 0.0, 0.0, 0.0) }
+    }
+}
+pub fn World.meet(mut w: World, dx: f32, z: f32, r: f32, kind: u32, inst: i32) {
+    w.pt.push(Pt { x: path_x(w.tr, z) + dx, z: z, r: r, kind: kind, inst: inst, done: false, glow: 0.0 })
+}
+pub fn World.lamp(mut w: World, dx: f32, y: f32, z: f32, rad: f32, r: f32, g: f32, b: f32) {
+    let x = path_x(w.tr, z) + dx
+    w.li.push(Light { x: x, y: w.floor_at(x, z) + y, z: z, rad: rad, r: r, g: g, b: b, flick: 0.18 })
+}
+pub fn World.fire(mut w: World, dx: f32, y: f32, z: f32, h: f32, wd: f32, hue: f32) {
+    let x = path_x(w.tr, z) + dx
+    for i in 0..3 {
+        let s = w.rnd() * 50.0
+        let o = (i.to_f32() - 1.0) * wd * 0.5
+        let k: f32 = if i == 1 { 1.0 } else { 0.7 }
+        w.fl.push(Flame { x: x + o, y: w.floor_at(x, z) + y, z: z + (i % 2).to_f32() * 0.1, h: h * k, w: wd * 1.35, hue: hue, seed: s })
+    }
+}
+pub fn World.danger(mut w: World, k: u32, dx: f32, z: f32, hx: f32, hz: f32, r: f32, sp: f32, inst: i32) {
+    let p = w.rnd() * 6.28
+    w.hz.push(Haz { k: k, x: path_x(w.tr, z) + dx, z: z, hx: hx, hz: hz, r: r, sp: sp, t: 0.0, ph: p, inst: inst, on: true, st: 0, till: -1 })
+}
+/// The latest hazard ends once encounter n is behind us.
+pub fn World.until(mut w: World, n: i32) { let i = w.hz.len() - 1
+    w.hz[i].till = n }
+/// A shade stretched out on the ground.
+pub fn World.lying(mut w: World, m: u32, dx: f32, z: f32, s: f32, yaw: f32, up: bool) -> u64 {
+    let i = w.put(m, dx, z, s, yaw)
+    w.it[i].pitch = if up { 1.52 } else { -1.52 }
+    w.it[i].y += 0.13 * s
+    w.it[i].act = STILL
+    i
+}
+/// A demon or beast that hunts within `reach` of its post.
+pub fn World.hunter(mut w: World, m: u32, dx: f32, z: f32, s: f32, reach: f32, bite: f32, sp: f32) -> u64 {
+    let i = w.put(m, dx, z, s, 3.1)
+    w.danger(BEAST, dx, z, reach, 3.0, bite, sp, i.to_i32())
+    i
+}
+pub fn World.watcher(mut w: World, dx: f32, z: f32, span: f32, sp: f32) {
+    let i = w.put(DEMON, dx, z, 1.15, 0.0)
+    w.it[i].ds = 0.25
+    w.danger(WATCH, dx, z, span, 1.2, 7.5, sp, i.to_i32())
+    w.lamp(dx, 2.2, z, 7.0, 1.6, 0.4, 0.12)
+}
+/// Pull a colour toward its own grey, as smoke does.
+fn tame(c: V3, k: f32) -> V3 { let l = c.x * 0.4 + c.y * 0.45 + c.z * 0.15
+    mix3(c, v3(l, l, l), k) }
+pub fn World.look(mut w: World, sky: V3, hor: V3, fog: V3, dens: f32, key: V3, keyc: V3, up: V3, down: V3) {
+    w.md.sky = tame(sky, 0.38)
+    w.md.hor = tame(hor, 0.55)
+    w.md.fog = tame(fog, 0.55)
+    w.md.dens = dens
+    w.md.key = key
+    w.md.keyc = tame(keyc, 0.3)
+    w.md.amb_u = tame(up, 0.4)
+    w.md.amb_d = tame(down, 0.4)
+}
+pub fn World.air(mut w: World, kind: f32, n: f32, c: V3) {
+    w.md.part = kind
+    w.md.part_n = n
+    w.md.part_c = c
+}
+pub fn World.pool(mut w: World, kind: f32, y: f32) {
+    w.md.liq = kind
+    w.md.liq_y = y
+}
+pub fn World.soil(mut w: World, a: V3, b: V3) {
+    w.md.ground = tame(a, 0.3)
+    w.md.ground2 = tame(b, 0.3)
+}
+pub fn World.stalactites(mut w: World, n: u64, y0: f32, y1: f32) {
+    // Stone needles need a roof, and Hell's roof is out of sight.
+    for i in 0..n * 0 {
+        let k = w.put(STALK, w.rr(-34.0, 34.0), w.rr(0.0 - w.tr.len - 20.0, 10.0), w.rr(1.2, 3.6), w.rr(0.0, 6.28))
+        w.it[k].y += w.rr(y0, y1)
+    }
+}
+
+/// Build the ground mesh. x, y, z, nx, ny, nz, path factor, wetness.
+pub fn World.build_ground(mut w: World) {
+    w.tvb.clear()
+    w.tib.clear()
+    let nx: u64 = 236
+    let nz: u64 = 350
+    let z0: f32 = 34.0
+    let z1 = 0.0 - w.tr.len - 62.0
+    for j in 0..nz + 1 {
+        let z = mix(z0, z1, j.to_f32() / nz.to_f32())
+        let cx = path_x(w.tr, z)
+        for i in 0..nx + 1 {
+            // Denser near the path, coarser on the far walls.
+            let u = i.to_f32() / nx.to_f32() * 2.0 - 1.0
+            let x = cx + (u * 17.0 + u * u * u * 62.0)
+            let h = w.hf.get(x, z)
+            let e: f32 = 0.4
+            let n = norm(v3(w.hf.get(x - e, z) - w.hf.get(x + e, z), 2.0 * e, w.hf.get(x, z - e) - w.hf.get(x, z + e)))
+            w.tvb.push(x)
+            w.tvb.push(h)
+            w.tvb.push(z)
+            w.tvb.push(n.x)
+            w.tvb.push(n.y)
+            w.tvb.push(n.z)
+            w.tvb.push(1.0 - step01(w.tr.hw * 0.45, w.tr.hw * 1.2, fabs(x - cx) + (noise2(x * 0.3, z * 0.3) - 0.5) * 3.0))
+            w.tvb.push(clamp(w.hf.worn(x, z) * 2.2, -1.0, 1.0))
+        }
+    }
+    let row = (nx + 1).to_u32()
+    for j in 0..nz {
+        for i in 0..nx {
+            let a = j.to_u32() * row + i.to_u32()
+            w.tib.push(a)
+            w.tib.push(a + 1)
+            w.tib.push(a + row)
+            w.tib.push(a + 1)
+            w.tib.push(a + row + 1)
+            w.tib.push(a + row)
+        }
+    }
+}
+
+pub fn World.is_real(w: World, i: u64) -> bool { i < w.real.len() && w.real[i] }
+pub fn World.build_models(mut w: World) {
+    w.geo.vb.clear()
+    w.geo.ib.clear()
+    for i in 0..MESHES { w.used[i] = false }
+    w.used[1] = true
+    w.used[2] = true
+    w.used[46] = true
+    for i in 0..w.it.len() { w.used[w.it[i].m.to_u64()] = true }
+    w.ms.clear()
+    for i in 0..MESHES {
+        if w.used[i] && w.is_real(i) {
+            // Drawn from a scan; only what the scan lacks is sculpted here.
+            let r = real_reach(i.to_u32())
+            if i.to_u32() == FERRYMAN || i.to_u32() == CENTAUR { let m = sculpt_all(if i.to_u32() == CENTAUR { horse() } else { oar() }, mut w.geo)
+                m.rad = 2.2
+                w.ms.push(move m) } else { w.ms.push(Mesh { first: 0, count: 1, rad: r, piv: [], lo_first: 0, lo_count: 1 }) }
+        } else if w.used[i] {
+            let p = model(i.to_u32())
+            let m = sculpt_all(move p, mut w.geo)
+            w.ms.push(move m)
+        } else {
+            w.ms.push(Mesh { first: 0, count: 0, rad: 0.0, piv: [], lo_first: 0, lo_count: 0 })
+        }
+    }
+}

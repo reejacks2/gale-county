@@ -1,0 +1,95 @@
+/// Sound beds synthesised as seamless loops: wind, deep drone, choir, fire, water.
+namespace inferno
+
+const RATE: f32 = 22050.0
+
+@overflow(wrap)
+fn white(i: u32, s: u32) -> f32 {
+    let h: u32 = (i + s * 7919) * 374761393
+    h = (h ^ (h >> 13)) * 1274126177
+    ((h ^ (h >> 16)) & 0xffff).to_f32() / 32768.0 - 1.0
+}
+
+pub fn World.synth(mut w: World, kind: u32) {
+    w.aud.clear()
+    let n: u32 = 176400
+    let nf = n.to_f32()
+    let lo: f32 = 0.0
+    let lo2: f32 = 0.0
+    let bp: f32 = 0.0
+    let env: f32 = 0.0
+    let tau: f32 = 6.2831853
+    // Run a second longer, then fold the tail over the head so the loop has no seam.
+    let tail: u32 = 22050
+    for i in 0..n + tail {
+        let t = i.to_f32() / RATE
+        let q = (i % n).to_f32() / nf * tau
+        let r = white(i, 3)
+        let s: f32 = 0.0
+        if kind == 0 {
+            // Wind: noise through a wandering band.
+            let c = 0.03 + 0.024 * sin(q * 2.0) + 0.018 * sin(q * 5.0 + 1.0)
+            lo += (r - lo) * c
+            lo2 += (lo - lo2) * c
+            bp += ((lo - lo2) - bp) * 0.25
+            s = bp * 5.5 + lo2 * 1.2
+        } else if kind == 1 {
+            // Drone: a low open fifth with slow beating.
+            let f0 = cycles(41.2)
+            let f1 = cycles(61.7)
+            let f2 = cycles(82.6)
+            let p = t * tau
+            s = sin(p * f0) * 0.5 + sin(p * (f0 + 0.125)) * 0.35 + sin(p * f1) * 0.26 * (0.6 + 0.4 * sin(q * 3.0)) + sin(p * f2) * 0.14 * (0.5 + 0.5 * sin(q * 2.0 + 2.0)) + sin(p * f1 * 2.0) * 0.05 * (0.5 + 0.5 * sin(q * 5.0))
+            lo += (r - lo) * 0.01
+            s = s * 0.62 + lo * 1.4
+        } else if kind == 2 {
+            // Choir: breathy voices on a suspended minor chord.
+            let p = t * tau
+            let notes = [110.0f32, 164.75, 196.0, 220.0, 261.625, 329.625]
+            for v in 0..6 {
+                let f = cycles(notes[v])
+                let a = 0.5 + 0.5 * sin(q * (v % 3 + 1).to_f32() + v.to_f32() * 1.7)
+                let vib = 0.006 * sin(p * 5.0 + v.to_f32()) * 3.0
+                let o: f32 = 0.0
+                for k in 1..8 {
+                    let fk = f * k.to_f32()
+                    // Vowel formants near 600, 1000 and 2500 Hz.
+                    let g = fexp(0.0 - (fk - 600.0) * (fk - 600.0) / 60000.0) + 0.55 * fexp(0.0 - (fk - 1000.0) * (fk - 1000.0) / 50000.0) + 0.12 * fexp(0.0 - (fk - 2500.0) * (fk - 2500.0) / 200000.0) + 0.16 / k.to_f32()
+                    o += (sin(p * fk + vib * k.to_f32()) + sin(p * (fk + 0.25 * k.to_f32()) + v.to_f32())) * g
+                }
+                s += o * a * 0.055
+            }
+            lo += (r - lo) * 0.09
+            s += lo * 0.05
+        } else if kind == 3 {
+            // Fire: rumble with crackle.
+            lo += (r - lo) * 0.02
+            env *= 0.992
+            if white(i, 11) > 0.9992 { env = 0.4 + 0.6 * fabs(white(i, 5)) }
+            s = lo * 2.6 + r * env * 0.45
+        } else {
+            // Water: many small voices of filtered noise.
+            lo += (r - lo) * (0.09 + 0.05 * sin(q * 7.0))
+            lo2 += (lo - lo2) * 0.03
+            s = (lo - lo2) * 1.1 * (0.7 + 0.3 * sin(q * 9.0 + 2.0)) + lo2 * 0.7
+        }
+        if i < n { w.aud.push(clamp(s * 0.6, -1.0, 1.0)) } else {
+            let j = (i - n).to_u64()
+            let u = j.to_f32() / tail.to_f32()
+            let old = w.aud[j]
+            w.aud[j] = old * u + clamp(s * 0.6, -1.0, 1.0) * (1.0 - u)
+        }
+    }
+}
+/// Nearest frequency with a whole number of cycles in the eight second loop.
+fn cycles(f: f32) -> f32 { std.f32.round(f * 8.0) / 8.0 }
+
+fn tile(x: f32, y: f32, m: i32, z: i32) -> f32 {
+    let i = std.f32.floor(x).to_i32()
+    let j = std.f32.floor(y).to_i32()
+    let u = x - i.to_f32()
+    let v = y - j.to_f32()
+    u = u * u * (3.0 - 2.0 * u)
+    v = v * v * (3.0 - 2.0 * v)
+    mix(mix(hash3(i % m, j % m, z), hash3((i + 1) % m, j % m, z), u), mix(hash3(i % m, (j + 1) % m, z), hash3((i + 1) % m, (j + 1) % m, z), u), v)
+}

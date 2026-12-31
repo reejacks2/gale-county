@@ -1,0 +1,6 @@
+import fs from 'fs';const m=new WebAssembly.Module(fs.readFileSync('inferno.wasm'));const e=new WebAssembly.Instance(m,{}).exports;e.__wasm_call_ctors?.();const h=e.inf_open();
+const F=()=>{const n=e.inf_len(h,4)>>>0,p=e.blood_alloc(n*4,16)>>>0;e.inf_floats(h,4,p,n);const o=new Float32Array(e.memory.buffer,p,n).slice();e.blood_free(p,n*4);return o};
+const only=process.argv[2]?process.argv[2].split(',').map(Number):[...Array(34)].map((_,i)=>i+1);
+for(const c of only){try{e.inf_enter(h,c);const N=e.inf_len(h,12);let t=0,sw=0,hit=0,pts=[],ok=0,act=0,minw=1,f;const look=[0];
+ while(t<420){let mx=0,my=0;e.inf_tick(h,.05,0,0,0,0,4|act,0);act=0;f=F();t+=.05;const ev=f[16]|0;if(ev&4)sw++;if(ev&8)hit++;if(ev&1)pts.push(t|0);minw=Math.min(minw,f[11]);if(f[18]>=0)act=1;if(ev&2){ok=1;break}if(!isFinite(f[0])||!isFinite(f[8])){console.log(c,'NaN');break}}
+ console.log(String(c).padStart(2),ok?'ok  ':'STUCK',(t|0)+'s','pts',pts.length+'/'+N,'swoons',sw,'min will',minw.toFixed(2),ok?'':`at x=${f[8].toFixed(1)} z=${f[10].toFixed(1)} state=${f[19]}`,pts.join())}catch(x){console.log(c,'TRAP',x.message);const p=e.__blood_last_trap_ptr?.();if(p){const b=new Uint8Array(e.memory.buffer,Number(p),200);console.log(Buffer.from(b).toString('latin1').replace(/[^ -~]/g,'.'))}break}}

@@ -1,0 +1,454 @@
+/// Nature by simulation: running water on rock, fire as a fluid, and the grain of surfaces.
+namespace inferno
+
+/// A sampled height map with bilinear lookup.
+pub struct Field { pub nx: u64, pub nz: u64, pub x0: f32, pub z0: f32, pub cell: f32, pub h: Vec<f32>, pub wear: Vec<f32> }
+
+pub fn Field.get(f: Field, x: f32, z: f32) -> f32 {
+    let u = clamp((x - f.x0) / f.cell, 0.0, (f.nx - 2).to_f32() + 0.999)
+    let v = clamp((z - f.z0) / f.cell, 0.0, (f.nz - 2).to_f32() + 0.999)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let a = u - i.to_f32()
+    let b = v - j.to_f32()
+    let k = j * f.nx + i
+    mix(mix(f.h[k], f.h[k + 1], a), mix(f.h[k + f.nx], f.h[k + f.nx + 1], a), b)
+}
+pub fn Field.worn(f: Field, x: f32, z: f32) -> f32 {
+    let u = clamp((x - f.x0) / f.cell, 0.0, (f.nx - 1).to_f32())
+    let v = clamp((z - f.z0) / f.cell, 0.0, (f.nz - 1).to_f32())
+    f.wear[v.to_u64() * f.nx + u.to_u64()]
+}
+
+/// Hydraulic erosion: raindrops run downhill, cutting where they race and dropping silt where they slow.
+pub fn World.erode(mut w: World, drops: u64) {
+    let nx = w.hf.nx
+    let nz = w.hf.nz
+    for d in 0..drops {
+        let x = w.rnd() * (nx - 5).to_f32() + 2.0
+        let z = w.rnd() * (nz - 5).to_f32() + 2.0
+        let dx: f32 = 0.0
+        let dz: f32 = 0.0
+        let sp: f32 = 1.0
+        let water: f32 = 1.0
+        let silt: f32 = 0.0
+        for s in 0..34 {
+            let i = x.to_u64()
+            let j = z.to_u64()
+            let k = j * nx + i
+            let u = x - i.to_f32()
+            let v = z - j.to_f32()
+            let a = w.hf.h[k]
+            let b = w.hf.h[k + 1]
+            let c = w.hf.h[k + nx]
+            let e = w.hf.h[k + nx + 1]
+            let gx = (b - a) * (1.0 - v) + (e - c) * v
+            let gz = (c - a) * (1.0 - u) + (e - b) * u
+            let h0 = mix(mix(a, b, u), mix(c, e, u), v)
+            dx = dx * 0.12 - gx * 0.88
+            dz = dz * 0.12 - gz * 0.88
+            let l = hyp(dx, dz)
+            if l < 0.0001 { break }
+            dx /= l
+            dz /= l
+            x += dx
+            z += dz
+            if x < 2.0 || z < 2.0 || x > (nx - 3).to_f32() || z > (nz - 3).to_f32() { break }
+            let i1 = x.to_u64()
+            let j1 = z.to_u64()
+            let k1 = j1 * nx + i1
+            let u1 = x - i1.to_f32()
+            let v1 = z - j1.to_f32()
+            let h1 = mix(mix(w.hf.h[k1], w.hf.h[k1 + 1], u1), mix(w.hf.h[k1 + nx], w.hf.h[k1 + nx + 1], u1), v1)
+            let dh = h1 - h0
+            let hold = fmax(0.0 - dh, 0.012) * sp * water * 5.0
+            let m: f32 = 0.0
+            if silt > hold || dh > 0.0 {
+                m = if dh > 0.0 { fmin(dh, silt) } else { (silt - hold) * 0.28 }
+                silt -= m
+            } else {
+                m = 0.0 - fmin((hold - silt) * 0.3, 0.0 - dh * 0.9)
+                silt -= m
+            }
+            // Spread over the cell so channels stay smooth.
+            w.hf.h[k] += m * (1.0 - u) * (1.0 - v)
+            w.hf.h[k + 1] += m * u * (1.0 - v)
+            w.hf.h[k + nx] += m * (1.0 - u) * v
+            w.hf.h[k + nx + 1] += m * u * v
+            w.hf.wear[k] += m
+            sp = fmin(sqrt(fmax(sp * sp - dh * 4.0, 0.01)), 5.0)
+            water *= 0.972
+        }
+    }
+}
+
+/// Loose scree slides until it rests at its natural angle.
+pub fn World.settle(mut w: World, passes: u64, steep: f32) {
+    let nx = w.hf.nx
+    let nz = w.hf.nz
+    for p in 0..passes {
+        for j in 1..nz - 1 {
+            for i in 1..nx - 1 {
+                let k = j * nx + i
+                let h = w.hf.h[k]
+                let lo = k
+                let lh = h
+                if w.hf.h[k + 1] < lh { lo = k + 1
+                    lh = w.hf.h[lo] }
+                if w.hf.h[k - 1] < lh { lo = k - 1
+                    lh = w.hf.h[lo] }
+                if w.hf.h[k + nx] < lh { lo = k + nx
+                    lh = w.hf.h[lo] }
+                if w.hf.h[k - nx] < lh { lo = k - nx
+                    lh = w.hf.h[lo] }
+                let d = h - lh - steep
+                if d > 0.0 && d < steep * 1.6 { w.hf.h[k] -= d * 0.3
+                    w.hf.h[lo] += d * 0.3 }
+            }
+        }
+    }
+}
+
+/// Bedrock detail on the walls: tilted fracture faces and sedimentary ledges.
+fn bedrock(x: f32, z: f32, h: f32, u: f32) -> f32 {
+    let o = h
+    for k in 0..3 {
+        let f = [0.11f32, 0.29, 0.7][k]
+        let amp = [3.4f32, 1.25, 0.42][k]
+        let i = std.f32.floor(x * f).to_i32()
+        let j = std.f32.floor(z * f).to_i32()
+        let best: f32 = 9.0
+        let bx: f32 = 0.0
+        let bz: f32 = 0.0
+        let ci: i32 = 0
+        let cj: i32 = 0
+        let b: i32 = -1
+        while b < 2 {
+            let a: i32 = -1
+            while a < 2 {
+                let dx = (i + a).to_f32() + hash3(i + a, j + b, 3) - x * f
+                let dz = (j + b).to_f32() + hash3(i + a, j + b, 4) - z * f
+                let d = dx * dx + dz * dz
+                if d < best { best = d
+                    bx = dx
+                    bz = dz
+                    ci = i + a
+                    cj = j + b }
+                a += 1
+            }
+            b += 1
+        }
+        let t = hash3(ci, cj, 5) * 6.2831853
+        o += amp * u * ((hash3(ci, cj, 6) - 0.5) * 0.75 + (bx * cos(t) + bz * sin(t)) * 0.95)
+    }
+    let bed: f32 = 1.35
+    let w = o + (fbm2(x * 0.07, z * 0.07) - 0.47) * 3.0
+    let q = std.f32.floor(w / bed)
+    let r = w / bed - q
+    let ledge = (q + step01(0.22, 0.95, r)) * bed
+    o + (ledge - w) * 0.6 * u
+}
+
+pub fn World.shape_land(mut w: World) {
+    let cell: f32 = 0.52
+    let x0: f32 = -86.0
+    let z0 = 0.0 - w.tr.len - 66.0
+    let nx: u64 = 332
+    let nz = ((36.0 - z0) / cell).to_u64() + 2
+    w.hf = Field { nx: nx, nz: nz, x0: x0, z0: z0, cell: cell, h: Vec.with_capacity(nx * nz), wear: Vec.filled(nx * nz, 0.0) }
+    for j in 0..nz {
+        for i in 0..nx {
+            let x = x0 + i.to_f32() * cell
+            let z = z0 + j.to_f32() * cell
+            let h = ground(w.tr, x, z)
+            let off = fabs(x - path_x(w.tr, z)) - w.tr.hw
+            let u = step01(0.6, 7.0, off)
+            w.hf.h.push(if u > 0.0 { bedrock(x, z, h, u) } else { h })
+        }
+    }
+    let base = w.hf.h.clone()
+    w.erode(30000)
+    w.settle(2, 1.15)
+    // The trodden way keeps its line.
+    for j in 0..nz {
+        let z = z0 + j.to_f32() * cell
+        let cx = path_x(w.tr, z)
+        for i in 0..nx {
+            let x = x0 + i.to_f32() * cell
+            let t = step01(w.tr.hw + 0.4, w.tr.hw + 4.5, fabs(x - cx))
+            let k = j * nx + i
+            w.hf.h[k] = mix(base[k] + clamp(w.hf.h[k] - base[k], -0.12, 0.12), w.hf.h[k], t)
+        }
+    }
+}
+
+/// Fire: an incompressible, buoyant fluid on a small grid, stepped every frame.
+pub struct Fire { pub n: u64, pub m: u64, pub u: Vec<f32>, pub v: Vec<f32>, pub t: Vec<f32>, pub p: Vec<f32>, pub a: Vec<f32>, pub b: Vec<f32>, pub c: Vec<f32>, pub clock: f32 }
+pub fn new_fire() -> Fire {
+    let n: u64 = 64
+    let m: u64 = 112
+    let z: Vec<f32> = Vec.filled(n * m, 0.0)
+    Fire { n: n, m: m, u: z.clone(), v: z.clone(), t: z.clone(), p: z.clone(), a: z.clone(), b: z.clone(), c: z, clock: 0.0 }
+}
+fn pick(f: Vec<f32>, n: u64, m: u64, x: f32, y: f32) -> f32 {
+    let u = clamp(x, 0.0, (n - 2).to_f32() + 0.999)
+    let v = clamp(y, 0.0, (m - 2).to_f32() + 0.999)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let a = u - i.to_f32()
+    let b = v - j.to_f32()
+    let k = j * n + i
+    mix(mix(f[k], f[k + 1], a), mix(f[k + n], f[k + n + 1], a), b)
+}
+pub fn Fire.step(mut f: Fire, dt: f32) {
+    let n = f.n
+    let m = f.m
+    f.clock += dt
+    let s = dt * 60.0
+    // Fuel at the hearth, buoyancy, cooling and a little swirl.
+    for i in 0..n {
+        let x = (i.to_f32() - 31.5) / 32.0
+        let w = fexp(0.0 - x * x * 7.0)
+        let k = noise2(i.to_f32() * 0.16 + f.clock * 2.2, f.clock * 3.1)
+        let heat = w * clamp(k * 2.4 - 0.25, 0.0, 1.35)
+        for j in 1..5 {
+            f.t[j * n + i] = fmax(f.t[j * n + i], heat)
+            f.u[j * n + i] += (noise2(i.to_f32() * 0.1, f.clock * 4.0 + j.to_f32()) - 0.5) * 0.35 * w
+        }
+    }
+    for j in 1..m - 1 {
+        let up = j.to_f32() / m.to_f32()
+        for i in 1..n - 1 {
+            let k = j * n + i
+            let curl = (f.v[k + 1] - f.v[k - 1]) - (f.u[k + n] - f.u[k - n])
+            f.v[k] += (f.t[k] * 0.15) * s
+            f.u[k] += clamp(curl, -0.6, 0.6) * (f.t[k + n] - f.t[k - n]) * 0.12 * s + (noise2(i.to_f32() * 0.07 + 9.0, up * 9.0 - f.clock * 1.6) - 0.5) * 0.05 * s
+            f.u[k] *= 0.985
+            f.v[k] *= 0.985
+        }
+    }
+    // Pressure keeps the flow free of divergence.
+    for k in 0..n * m { f.p[k] *= 0.8 }
+    for it in 0..14 {
+        for j in 1..m - 1 {
+            for i in 1..n - 1 {
+                let k = j * n + i
+                let d = (f.u[k + 1] - f.u[k - 1] + f.v[k + n] - f.v[k - n]) * 0.5
+                f.p[k] = (f.p[k - 1] + f.p[k + 1] + f.p[k - n] + f.p[k + n] - d) * 0.25
+            }
+        }
+    }
+    for j in 1..m - 1 {
+        for i in 1..n - 1 {
+            let k = j * n + i
+            f.u[k] -= (f.p[k + 1] - f.p[k - 1]) * 0.5
+            f.v[k] -= (f.p[k + n] - f.p[k - n]) * 0.5
+        }
+    }
+    for j in 0..m {
+        for i in 0..n {
+            let k = j * n + i
+            let x = i.to_f32() - f.u[k] * s
+            let y = j.to_f32() - f.v[k] * s
+            f.a[k] = pick(f.u, n, m, x, y)
+            f.b[k] = pick(f.v, n, m, x, y)
+            let t = pick(f.t, n, m, x, y)
+            f.c[k] = fmax(t - (0.0035 + 0.013 * t * t + 0.03 * (j.to_f32() / m.to_f32()) * (j.to_f32() / m.to_f32())) * s, 0.0)
+        }
+    }
+    for k in 0..n * m {
+        f.u[k] = f.a[k]
+        f.v[k] = f.b[k]
+        f.t[k] = f.c[k]
+    }
+}
+
+test "fire rises and stays bounded" {
+    let f = new_fire()
+    for i in 0..60 { f.step(0.016) }
+    let hot: f32 = 0.0
+    for k in 0..f.t.len() { assert f.t[k] >= 0.0 && f.t[k] < 2.0
+        if k > f.n * 20 { hot += f.t[k] } }
+    assert hot > 1.0
+}
+
+// ---- surface grain: eight tiling materials, 512 texels square ----
+fn cellular(x: f32, y: f32, m: i32, s: i32) -> (f32, f32, f32) {
+    let i = std.f32.floor(x).to_i32()
+    let j = std.f32.floor(y).to_i32()
+    let u = x - i.to_f32()
+    let v = y - j.to_f32()
+    let f1: f32 = 9.0
+    let f2: f32 = 9.0
+    let id: f32 = 0.0
+    let b: i32 = -1
+    while b < 2 {
+        let a: i32 = -1
+        while a < 2 {
+            let ci = (i + a + m) % m
+            let cj = (j + b + m) % m
+            let dx = a.to_f32() + hash3(ci, cj, s) - u
+            let dy = b.to_f32() + hash3(ci, cj, s + 31) - v
+            let d = dx * dx + dy * dy
+            if d < f1 { f2 = f1
+                f1 = d
+                id = hash3(ci, cj, s + 77) } else if d < f2 { f2 = d }
+            a += 1
+        }
+        b += 1
+    }
+    (sqrt(f1), sqrt(f2), id)
+}
+fn tfbm(x: f32, y: f32, f0: i32, oct: u64, s: i32, ridged: f32) -> f32 {
+    let a: f32 = 0.5
+    let f = f0
+    let o: f32 = 0.0
+    for k in 0..oct {
+        let v = tile(x * f.to_f32(), y * f.to_f32(), f, s + k.to_i32())
+        let r = 1.0 - fabs(v * 2.0 - 1.0)
+        o += mix(v, r * r, ridged) * a
+        a *= 0.5
+        f *= 2
+    }
+    o
+}
+fn wrap1(x: f32) -> f32 { x - std.f32.floor(x) }
+
+/// Small faces, each a plane tilted its own way.
+fn chip(x: f32, y: f32, m: i32, s: i32) -> f32 {
+    let px = x * m.to_f32()
+    let py = y * m.to_f32()
+    let i = std.f32.floor(px).to_i32()
+    let j = std.f32.floor(py).to_i32()
+    let best: f32 = 9.0
+    let o: f32 = 0.0
+    let b: i32 = -1
+    while b < 2 {
+        let a: i32 = -1
+        while a < 2 {
+            let ci = (i + a + m) % m
+            let cj = (j + b + m) % m
+            let dx = (i + a).to_f32() + hash3(ci, cj, s) - px
+            let dy = (j + b).to_f32() + hash3(ci, cj, s + 31) - py
+            let d = dx * dx + dy * dy
+            if d < best { best = d
+                let t = hash3(ci, cj, s + 9) * 6.2831853
+                o = 0.5 + (hash3(ci, cj, s + 12) - 0.5) * 0.5 + (dx * cos(t) + dy * sin(t)) * 0.55 }
+            a += 1
+        }
+        b += 1
+    }
+    o
+}
+
+/// Height of material `m` at tile coordinates.
+fn grain(m: u32, x: f32, y: f32) -> f32 {
+    if m == 0 {
+        // Broken rock: warped ridges, chipped into small tilted faces, few true cracks.
+        let wx = wrap1(x + (tfbm(x, y, 4, 4, 11, 0.0) - 0.46) * 0.13)
+        let wy = wrap1(y + (tfbm(x, y, 4, 4, 23, 0.0) - 0.46) * 0.13)
+        let r = tfbm(wx, wy, 4, 7, 1, 0.45)
+        let c = chip(wx, wy, 7, 3) * 0.5 + chip(wy, wx, 17, 5) * 0.3 + chip(wx, wy, 41, 7) * 0.16
+        let (a, b, id) = cellular(wx * 3.0, wy * 3.0, 3, 3)
+        let mask = step01(0.45, 0.62, tile(x * 5.0, y * 5.0, 5, 77))
+        let crack = 1.0 - (1.0 - step01(0.0, 0.03, b - a)) * 0.35 * mask
+        return (r * 0.62 + c * 0.42 + id * 0.05) * crack
+    }
+    if m == 1 {
+        // Scree: stones of several sizes bedded in grit.
+        let h = tfbm(x, y, 5, 6, 41, 0.1) * 0.36
+        let (a, b, id) = cellular(x * 9.0, y * 9.0, 9, 13)
+        let (c, d, i2) = cellular(x * 26.0, y * 26.0, 26, 17)
+        let (e, f, i3) = cellular(x * 60.0, y * 60.0, 60, 19)
+        let s1 = if id > 0.52 { sqrt(fmax(1.0 - a * a * (2.2 + 3.0 * id), 0.0)) * (0.3 + id * 0.38) } else { 0.0 }
+        let s2 = if i2 > 0.35 { sqrt(fmax(1.0 - c * c * (2.4 + 2.0 * i2), 0.0)) * (0.14 + i2 * 0.2) } else { 0.0 }
+        let s3 = sqrt(fmax(1.0 - e * e * 3.0, 0.0)) * 0.1 * i3
+        return h + fmax(s1, fmax(s2, s3)) + (b + d + f) * 0.002
+    }
+    if m == 2 {
+        // Bark: deep plates split along the grain.
+        let wx = wrap1(x + (tfbm(x, y, 4, 3, 7, 0.0) - 0.43) * 0.1)
+        let (a, b, id) = cellular(wx * 11.0, y * 3.0, 11, 9)
+        let _k = id
+        let plate = step01(0.0, 0.42, b - a)
+        return plate * 0.62 + tfbm(wx, y, 9, 5, 3, 0.7) * 0.36 * (0.4 + plate)
+    }
+    if m == 3 {
+        // Skin: pores and the fine lattice of lines between them.
+        let (a, b, id) = cellular(x * 58.0, y * 58.0, 58, 21)
+        let line = step01(0.0, 0.3, b - a)
+        return 0.5 + (tfbm(x, y, 6, 4, 15, 0.0) - 0.45) * 0.5 + line * 0.16 - step01(0.2, 0.0, a) * 0.2 * id
+    }
+    if m == 4 {
+        // Wool twill: over two, under two, each thread slightly uneven.
+        let f: f32 = 96.0
+        let j = std.f32.floor(y * f)
+        let u = x * f + (tile(x * 24.0, y * 24.0, 24, 2) - 0.5) * 0.5
+        let i = std.f32.floor(u)
+        let q = (i + j) * 0.25
+        let over = wrap1(q) < 0.5
+        let a = sin((u - i) * 3.14159)
+        let b = sin((y * f - j) * 3.14159)
+        let th = if over { a * 0.75 + b * 0.2 } else { b * 0.6 + a * 0.12 }
+        return th * 0.6 + hash3(i.to_i32() % 96, j.to_i32(), 4) * 0.12 + tfbm(x, y, 7, 5, 33, 0.0) * 0.3
+    }
+    if m == 5 {
+        // Old metal: hammered faces, corrosion pits.
+        let (a, b, id) = cellular(x * 12.0, y * 12.0, 12, 25)
+        let p = tfbm(x, y, 9, 5, 27, 0.0)
+        return 0.5 + a * 0.2 + id * 0.05 + b * 0.02 - step01(0.52, 0.7, p) * 0.35
+    }
+    if m == 6 {
+        // Ice: pressure cracks, trapped air, scoured skin.
+        let wx = wrap1(x + (tfbm(x, y, 3, 3, 51, 0.0) - 0.43) * 0.22)
+        let (a, b, id) = cellular(wx * 4.0, y * 4.0, 4, 53)
+        let (c, d, i2) = cellular(wx * 13.0, y * 13.0, 13, 55)
+        let _k = a + c + id + i2
+        return 0.6 - (1.0 - step01(0.0, 0.05, b - a)) * 0.5 - (1.0 - step01(0.0, 0.035, d - c)) * 0.2 + tfbm(x, y, 8, 5, 57, 0.3) * 0.22
+    }
+    // Hide: matted strands.
+    let wx = wrap1(x + (tfbm(x, y, 5, 3, 61, 0.0) - 0.43) * 0.09)
+    let s = tile(wx * 128.0, y * 9.0, 128, 63) * 0.55 + tile(wx * 64.0, y * 6.0, 64, 65) * 0.3
+    s + tfbm(x, y, 6, 3, 67, 0.0) * 0.3
+}
+
+/// Pack height, slope and cavity for layer `m`.
+pub fn World.grain_layer(mut w: World, m: u32) {
+    let n: u64 = 512
+    let h: Vec<f32> = Vec.with_capacity(n * n)
+    let lo: f32 = 9.0
+    let hi: f32 = -9.0
+    for y in 0..n {
+        for x in 0..n {
+            let v = grain(m, x.to_f32() / 512.0, y.to_f32() / 512.0)
+            lo = fmin(lo, v)
+            hi = fmax(hi, v)
+            h.push(v)
+        }
+    }
+    let k = 1.0 / fmax(hi - lo, 0.001)
+    // Wide average for cavities.
+    let bl: Vec<f32> = Vec.filled(64 * 64, 0.0)
+    for y in 0..n { for x in 0..n { bl[(y / 8) * 64 + x / 8] += h[y * n + x] / 64.0 } }
+    w.tex.clear()
+    for y in 0..n {
+        for x in 0..n {
+            let c = h[y * n + x]
+            let dx = h[y * n + (x + 1) % n] - h[y * n + (x + n - 1) % n]
+            let dy = h[((y + 1) % n) * n + x] - h[((y + n - 1) % n) * n + x]
+            let u = x.to_f32() / 8.0 - 0.5 + 64.0
+            let v = y.to_f32() / 8.0 - 0.5 + 64.0
+            let i = u.to_u64()
+            let j = v.to_u64()
+            let a = u - i.to_f32()
+            let b = v - j.to_f32()
+            let m0 = mix(bl[(j % 64) * 64 + i % 64], bl[(j % 64) * 64 + (i + 1) % 64], a)
+            let m1 = mix(bl[((j + 1) % 64) * 64 + i % 64], bl[((j + 1) % 64) * 64 + (i + 1) % 64], a)
+            let cav = (c - mix(m0, m1, b)) * k
+            w.tex.push((sat((c - lo) * k) * 255.0).to_u8())
+            w.tex.push((sat(dx * k * 2.6 + 0.5) * 255.0).to_u8())
+            w.tex.push((sat(dy * k * 2.6 + 0.5) * 255.0).to_u8())
+            w.tex.push((sat(cav * 1.7 + 0.62) * 255.0).to_u8())
+        }
+    }
+}

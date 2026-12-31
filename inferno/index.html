@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Inferno</title>
+<meta name="claude:search" content="Inferno is a playable 3D journey through all 34 cantos of Dante's Inferno. You walk as Dante behind Virgil's lantern, meet the souls of each circle and pass its dangers while an old man tells the story aloud in plain modern English, with captions and the full Longfellow poem to read. Realistic, dark and firelit, it runs in the browser on phone or computer. Also known as a Divine Comedy game, a walking adventure and a playable audio story.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=IM+Fell+English:ital@0;1&display=swap">
+<style>
+:root{--ink:#f1e7d3;--dim:#b9ab92;--gold:#e8b45c;--blood:#8f1512;--veil:rgba(10,7,6,.62)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#060404;color:var(--ink);font:18px/1.45 "IM Fell English",Georgia,serif;overflow:hidden;color-scheme:dark;overscroll-behavior:none;user-select:none;-webkit-user-select:none;touch-action:none}
+h1,h2,h3,.sc{font-family:"IM Fell English SC",Georgia,serif;font-weight:400}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.pad{padding:max(16px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
+[hidden]{display:none!important}
+#title{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;background:linear-gradient(#0000 30%,#060404d9 74%,#060404)}
+#title h1{font-size:clamp(68px,17vw,150px);line-height:.9;margin:0;text-shadow:0 0 50px #ff5a1e66}
+#title p{margin:10px 0 22px;color:var(--dim);max-width:34ch}
+.go{font-size:22px;padding:13px 34px 14px;min-height:52px;background:var(--blood);border-radius:3px;box-shadow:0 0 34px #ff4a1a4d;transition:background .2s}
+.go:hover{background:#ab1d18}.go[disabled]{background:#2a1a16;color:var(--dim);box-shadow:none;cursor:default}
+.lnk{min-height:44px;padding:8px 14px;color:var(--dim);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+#title small{color:#9c8f79;font-size:14px;margin-top:8px}
+#card{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;background:#060404;transition:opacity 1.6s;pointer-events:none}
+#card.off{opacity:0}#card b{font:400 26px "IM Fell English SC",serif;color:var(--gold)}
+#card h2{font-size:clamp(38px,8vw,72px);line-height:1.04;margin:8px 0 10px;text-wrap:balance}#card p{margin:0;color:var(--dim);max-width:36ch;text-wrap:balance}
+#card.sheer{background:radial-gradient(#0604048c,#06040433)}
+#hud{position:fixed;inset:0;pointer-events:none}#hud>*{position:absolute}#hud button{pointer-events:auto}
+#top{left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start}
+#where{font-family:"IM Fell English SC",serif;font-size:17px;text-shadow:0 1px 6px #000;line-height:1.2}#where span{display:block;color:var(--dim);font:14px/1.3 "IM Fell English",serif}
+.ic{width:46px;height:46px;display:grid;place-items:center;background:var(--veil);border-radius:50%}.ic svg{width:22px;height:22px;fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.ic.on{background:var(--blood)}
+#row{display:flex;gap:8px}
+#will{left:50%;bottom:calc(10px + env(safe-area-inset-bottom));width:min(240px,46vw);height:5px;transform:translateX(-50%);background:#0009;border-radius:3px;overflow:hidden;opacity:0;transition:opacity .5s}#will i{display:block;height:100%;background:linear-gradient(90deg,#a0301a,var(--gold));transform-origin:left}
+#cap{left:50%;bottom:calc(158px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(600px,86vw);text-align:center;text-wrap:balance;text-shadow:0 1px 3px #000,0 0 16px #000,0 0 30px #000;font-size:clamp(20px,2.7vw,25px);line-height:1.34;opacity:0;transition:opacity .3s}#cap.on{opacity:1}
+#say{left:50%;top:calc(84px + env(safe-area-inset-top));transform:translateX(-50%);width:88vw;text-align:center;opacity:0;transition:opacity .9s;font:26px/1.2 "IM Fell English SC",serif;color:var(--gold);text-shadow:0 1px 4px #000,0 0 18px #000}#say.on{opacity:1}
+#act{right:max(20px,env(safe-area-inset-right));bottom:calc(34px + env(safe-area-inset-bottom));min-width:92px;height:92px;padding:0 18px;border-radius:46px;background:var(--blood);font-size:19px;line-height:1.1;box-shadow:0 0 30px #ff4a1a55;opacity:0;transform:scale(.85);transition:opacity .25s,transform .25s;max-width:170px}
+#act.on{opacity:1;transform:none}#act:not(.on){pointer-events:none}
+#act small{display:block;font-size:13px;color:#f3cfa8}
+#stick{width:124px;height:124px;border-radius:50%;border:1.5px solid #f1e7d355;background:#0003;opacity:0;transition:opacity .2s;transform:translate(-50%,-50%)}#stick i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;border-radius:50%;background:#f1e7d355}
+#tip{left:50%;bottom:calc(66px + env(safe-area-inset-bottom));transform:translateX(-50%);color:var(--dim);font-size:16px;width:min(420px,60vw);text-align:center;text-shadow:0 1px 4px #000;opacity:0;transition:opacity .8s}
+.sheet{position:fixed;inset:0;background:#0a0706f2;display:flex;flex-direction:column}
+.sheet header{display:flex;justify-content:space-between;align-items:center;padding-bottom:8px}.sheet h2{font-size:30px;margin:0}
+.scroll{overflow-y:auto;touch-action:pan-y;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;flex:1;padding-bottom:40px}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:2px 22px;max-width:1240px;margin:0 auto}
+#list button{display:grid;grid-template-columns:62px 1fr;text-align:left;padding:10px 4px;min-height:58px;border-bottom:1px solid #f1e7d31f;align-items:baseline}#list b{font:400 21px "IM Fell English SC",serif;color:var(--gold)}#list span{display:block;color:var(--dim);font-size:15px;line-height:1.25}#list .here{background:#8f151233}
+#opts{display:flex;flex-wrap:wrap;gap:8px;max-width:1240px;margin:0 auto 14px;width:100%}#opts button{padding:9px 16px;min-height:44px;border:1px solid #f1e7d340;border-radius:3px}#opts .on{background:var(--blood);border-color:var(--blood)}
+#text{max-width:34em;margin:0 auto;font-size:19px;line-height:1.5;user-select:text;-webkit-user-select:text}#text p{margin:0;padding:1px 0;color:#d9cdb6}#text p:nth-child(3n){margin-bottom:.75em}
+@media(orientation:landscape) and (max-height:520px){#cap{bottom:calc(30px + env(safe-area-inset-bottom));width:52vw;font-size:17px}#tip{bottom:calc(16px + env(safe-area-inset-bottom))}#say{top:20px;width:48vw}#title h1{font-size:74px}#title p{margin:6px 0 10px}#act{height:76px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<canvas id="c" aria-label="The world of the Inferno"></canvas>
+<div id="hud" class="pad" hidden>
+ <div id="top" class="pad"><div id="where"></div><div id="row">
+  <button class="ic" id="bLead" aria-label="Let Virgil lead" title="Let Virgil lead"><svg viewBox="0 0 24 24"><path d="M9 3h6M12 3v3M8 8h8l1 10H7zM7 21h10M12 11v4"/></svg></button>
+  <button class="ic" id="bText" aria-label="Read the canto" title="Read the canto"><svg viewBox="0 0 24 24"><path d="M12 6c-2-2-6-2-8-1v13c2-1 6-1 8 1 2-2 6-2 8-1V5c-2-1-6-1-8 1zM12 6v13"/></svg></button>
+  <button class="ic" id="bMap" aria-label="Pause and choose a canto" title="Pause and choose a canto"><svg viewBox="0 0 24 24"><path d="M3 5h18M6 10h12M8.5 15h7M11 20h2"/></svg></button></div></div>
+ <div id="say" aria-live="polite"></div><div id="cap" aria-live="off"></div><div id="tip"></div>
+ <div id="stick"><i></i></div><button id="act"></button><div id="will"><i></i></div>
+</div>
+<div id="card" class="off"><b></b><h2></h2><p></p></div>
+<div id="title" class="pad"><h1>Inferno</h1><p>An old man tells you how he once walked through Hell. You walk it with him.</p>
+ <button class="go" id="start" disabled>Kindling the fires…</button><button class="lnk" id="again" hidden>Begin again from the dark wood</button>
+ <small>Best with headphones, in the dark.</small></div>
+<div id="map" class="sheet pad" hidden><header><h2>The descent</h2><button class="ic" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
+ <div id="opts"><button id="oVoice">Voice</button><button id="oSound">Sounds</button><button id="oCap">Captions</button><button id="oFine">Finer picture</button></div><div class="scroll"><div id="list"></div><p style="max-width:44em;margin:26px auto 0;color:var(--dim);font-size:15px">The story is retold here in plain English and spoken by a synthetic voice. The book icon opens the poem itself in Longfellow’s translation of 1867. The world, its cloth, fire, land and sound are run by a program written in Blood, as you play. Rock, bark, ground and skies are photographs and scans from Poly Haven and ambientCG; the people are built on MakeHuman anatomy (all public domain). They move as real people moved: the motion data was obtained from mocap.cs.cmu.edu, a database created with funding from NSF EIA-0196217.</p></div></div>
+<div id="book" class="sheet pad" hidden><header><h2 id="bookT"></h2><button class="ic" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header><div class="scroll"><div id="text"></div></div></div>
+<script src="gfx.js"></script><script src="core.js"></script><script src="engine.js"></script><script src="main.js"></script>
+</body></html>

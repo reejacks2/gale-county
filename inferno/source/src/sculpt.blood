@@ -1,0 +1,498 @@
+/// Sculpting: blended signed-distance forms turned into meshes with surface nets.
+/// Every figure, beast, tree and building in the game is made here.
+namespace inferno
+
+@derive(Copy)
+pub struct Prim {
+    pub k: u32
+    pub a: V3
+    pub b: V3
+    pub r: f32
+    pub s: f32
+    pub n: f32
+    pub m: f32
+    pub sm: f32
+    pub c: V3
+    pub bone: f32
+    pub mat: f32
+    pub cut: bool
+}
+
+/// A pen holds the current colour, bone, material and softness while a model is drawn.
+pub struct Pen {
+    pub ps: Vec<Prim>
+    pub c: V3
+    pub bone: f32
+    pub mat: f32
+    pub sm: f32
+    pub cell: f32
+    pub rough: f32
+    pub freq: f32
+    pub piv: Vec<V3>
+    /// A second layer at finer grain, for faces and hands.
+    pub fine: Vec<Prim>
+    pub fc: f32
+    pub into: bool
+    pub org: V3
+    pub flip: bool
+    /// Garment style to drape on load: 0 none.
+    pub drape: u32
+    /// Moves mirrored arm parts toward the body.
+    pub arm_dx: f32
+}
+
+pub fn pen(cell: f32) -> Pen {
+    Pen { ps: [], c: v3(0.5, 0.5, 0.5), bone: 0.0, mat: 0.0, sm: 0.03, cell: cell, rough: 0.0, freq: 3.0, piv: Vec.filled(8, v3(0.0, 0.0, 0.0)), fine: [], fc: 0.0, into: false, org: v3(0.0, 0.0, 0.0), flip: false, drape: 0, arm_dx: 0.0 }
+}
+
+pub fn Pen.ink(mut p: Pen, r: f32, g: f32, b: f32, mat: f32) {
+    p.c = v3(r, g, b)
+    p.mat = mat
+}
+pub fn Pen.put(mut p: Pen, k: u32, a: V3, b: V3, r: f32, s: f32, n: f32, m: f32) {
+    let a2 = a
+    let b2 = b
+    if p.into {
+        if p.flip { a2.z = 0.0 - a2.z
+            if k == 0 { b2.z = 0.0 - b2.z } }
+        a2 = add(a2, p.org)
+        if k == 0 { b2 = add(b2, p.org) }
+        p.fine.push(Prim { k: k, a: a2, b: b2, r: r, s: s, n: n, m: m, sm: p.sm, c: p.c, bone: p.bone, mat: p.mat, cut: false })
+        return
+    }
+    p.ps.push(Prim { k: k, a: a, b: b, r: r, s: s, n: n, m: m, sm: p.sm, c: p.c, bone: p.bone, mat: p.mat, cut: false })
+}
+/// Tapered limb.
+pub fn Pen.cap(mut p: Pen, a: V3, b: V3, r: f32, s: f32) { p.put(0, a, b, r, s, 0.0, 0.0) }
+pub fn Pen.ell(mut p: Pen, a: V3, b: V3) { p.put(1, a, b, 0.0, 0.0, 0.0, 0.0) }
+pub fn Pen.bx(mut p: Pen, a: V3, b: V3, round: f32, yaw: f32) { p.put(2, a, b, round, yaw, cos(yaw), sin(yaw)) }
+/// Hanging cloth with folds.
+/// Fractured stone of the given half-size.
+pub fn Pen.stone(mut p: Pen, a: V3, b: V3, seed: f32) { p.put(7, a, b, 0.0, 0.0, seed, 0.0) }
+pub fn Pen.robe(mut p: Pen, a: V3, b: V3, r: f32, s: f32, folds: f32, depth: f32) { p.put(3, a, b, r, s, folds, depth) }
+pub fn Pen.ring(mut p: Pen, a: V3, axis: V3, r: f32, s: f32) { p.put(4, a, norm(axis), r, s, 0.0, 0.0) }
+pub fn Pen.cyl(mut p: Pen, a: V3, r: f32, h: f32, flutes: f32, depth: f32) { p.put(5, a, v3(r, h, 0.0), 0.0, 0.0, flutes, depth) }
+pub fn Pen.tun(mut p: Pen, a: V3, r: f32, h: f32) { p.put(6, a, v3(r, h, 0.0), 0.0, 0.0, 0.0, 0.0) }
+/// Turn the last mirrored pair into a hollow.
+pub fn Pen.last_cut2(mut p: Pen) {
+    let n = p.fine.len()
+    p.fine[n - 1].cut = true
+    p.fine[n - 2].cut = true
+}
+pub fn Pen.last_cut(mut p: Pen) {
+    if p.into { let f = p.fine.len() - 1
+        p.fine[f].cut = true
+        return }
+    let i = p.ps.len() - 1
+    p.ps[i].cut = true
+}
+/// Limb mirrored across x; the right side uses the next bone.
+pub fn Pen.cap2(mut p: Pen, a0: V3, b0: V3, r: f32, s: f32) {
+    let k = p.bone
+    let a = v3(a0.x + p.arm_dx, a0.y, a0.z)
+    let b = v3(b0.x + p.arm_dx, b0.y, b0.z)
+    p.cap(v3(0.0 - a.x, a.y, a.z), v3(0.0 - b.x, b.y, b.z), r, s)
+    if k > 0.0 && k != 5.0 { p.bone = k + 1.0 }
+    p.cap(a, b, r, s)
+    p.bone = k
+}
+pub fn Pen.ell2(mut p: Pen, a0: V3, b: V3) {
+    let k = p.bone
+    let a = v3(a0.x + p.arm_dx, a0.y, a0.z)
+    p.ell(v3(0.0 - a.x, a.y, a.z), b)
+    if k > 0.0 && k != 5.0 { p.bone = k + 1.0 }
+    p.ell(a, b)
+    p.bone = k
+}
+pub fn Pen.hinge2(mut p: Pen, i: u64, a: V3) {
+    p.piv[i] = v3(0.0 - a.x, a.y, a.z)
+    p.piv[i + 1] = a
+}
+
+fn prim_d(q: Prim, p: V3) -> f32 {
+    if q.k == 0 {
+        let pa = sub(p, q.a)
+        let ba = sub(q.b, q.a)
+        let h = sat(dot(pa, ba) / fmax(dot(ba, ba), 0.0000001))
+        return len(sub(pa, mul(ba, h))) - mix(q.r, q.s, h)
+    }
+    if q.k == 1 {
+        let d = sub(p, q.a)
+        let e = v3(d.x / q.b.x, d.y / q.b.y, d.z / q.b.z)
+        let f = v3(e.x / q.b.x, e.y / q.b.y, e.z / q.b.z)
+        let k0 = len(e)
+        let k1 = len(f)
+        if k1 < 0.00001 { return 0.0 - fmin(q.b.x, fmin(q.b.y, q.b.z)) }
+        return k0 * (k0 - 1.0) / k1
+    }
+    if q.k == 2 {
+        let d = sub(p, q.a)
+        let x = fabs(d.x * q.n - d.z * q.m) - q.b.x + q.r
+        let y = fabs(d.y) - q.b.y + q.r
+        let z = fabs(d.x * q.m + d.z * q.n) - q.b.z + q.r
+        let o = len(v3(fmax(x, 0.0), fmax(y, 0.0), fmax(z, 0.0)))
+        return o + fmin(fmax(x, fmax(y, z)), 0.0) - q.r
+    }
+    if q.k == 3 {
+        let ba = sub(q.b, q.a)
+        let pa = sub(p, q.a)
+        let t = dot(pa, ba) / dot(ba, ba)
+        let h = sat(t)
+        let c = sub(pa, mul(ba, h))
+        let ang = atan2(c.x, c.z)
+        let g = h * h * (3.0 - 2.0 * h)
+        let rad = mix(q.r, q.s, mix(h, g, 0.35))
+        let w = sin(ang * q.n + sin(h * 4.0 + ang * 2.0) * 0.9) + 0.45 * sin(ang * (q.n * 2.0 + 1.0) + h * 3.0)
+        let side = (hyp(c.x, c.z) - rad - w * q.m * (0.15 + h)) * 0.8
+        let cap_d = (fabs(t - 0.5) - 0.5) * len(ba)
+        return fmax(side, cap_d - 0.01)
+    }
+    if q.k == 4 {
+        let d = sub(p, q.a)
+        let y = dot(d, q.b)
+        let r = len(sub(d, mul(q.b, y))) - q.r
+        return hyp(r, y) - q.s
+    }
+    if q.k == 5 {
+        let d = sub(p, q.a)
+        let rr = q.b.x
+        if q.n > 0.0 { rr -= (0.5 + 0.5 * cos(atan2(d.x, d.z) * q.n)) * q.m }
+        let e = hyp(d.x, d.z) - rr
+        let y = fabs(d.y) - q.b.y
+        return fmin(fmax(e, y), 0.0) + hyp(fmax(e, 0.0), fmax(y, 0.0))
+    }
+    if q.k == 7 {
+        // A boulder: what is left when rock parts along many flat planes.
+        let d = v3((p.x - q.a.x) / q.b.x, (p.y - q.a.y) / q.b.y, (p.z - q.a.z) / q.b.z)
+        let m: f32 = -9.0
+        let sd = q.n.to_i32()
+        for i in 0..17 {
+            let j = i.to_i32()
+            let y = 1.0 - (i.to_f32() + 0.5) / 17.0 * 2.0
+            let a = i.to_f32() * 2.39996 + hash3(j, sd, 1) * 1.5
+            let r = sqrt(1.0 - y * y)
+            let n = norm(v3(cos(a) * r, y + (hash3(j, sd, 2) - 0.5) * 0.5, sin(a) * r))
+            m = fmax(m, dot(d, n) - (0.62 + 0.38 * hash3(j, sd, 3)))
+        }
+        return m * fmin(q.b.x, fmin(q.b.y, q.b.z))
+    }
+    let d = sub(p, q.a)
+    let e = hyp(d.x, d.y) - q.b.x
+    fmax(e, fabs(d.z) - q.b.y)
+}
+
+fn field(g: Pen, p: V3) -> f32 {
+    let d: f32 = 1000.0
+    for i in 0..g.ps.len() {
+        let q = g.ps[i]
+        let e = prim_d(q, p)
+        let k = q.sm
+        if q.cut {
+            e = 0.0 - e
+            let h = fmax(k - fabs(d - e), 0.0) / k
+            d = fmax(d, e) + h * h * k * 0.25
+        } else {
+            let h = fmax(k - fabs(d - e), 0.0) / k
+            d = fmin(d, e) - h * h * k * 0.25
+        }
+    }
+    if g.rough > 0.0 && d < g.rough * 4.0 {
+        let f = g.freq
+        let n1 = noise3(p.x * f + 31.0, p.y * f + 17.0, p.z * f + 5.0)
+        let n2 = 1.0 - fabs(noise3(p.x * f * 2.6 + 9.0, p.y * f * 2.6, p.z * f * 2.6) * 2.0 - 1.0)
+        let n3 = 1.0 - fabs(noise3(p.x * f * 6.1 + 3.0, p.y * f * 6.1, p.z * f * 6.1) * 2.0 - 1.0)
+        let n = n1 * 0.55 + n2 * 0.3 + n3 * 0.15
+        d += (n - 0.5) * 2.0 * g.rough
+    }
+    d
+}
+
+pub struct Mesh {
+    pub first: u32
+    pub count: u32
+    pub rad: f32
+    pub piv: Vec<V3>
+    /// A lighter sculpt of the same form, for the distance.
+    pub lo_first: u32
+    pub lo_count: u32
+}
+
+pub struct Geo {
+    pub vb: Vec<f32>
+    pub ib: Vec<u32>
+}
+
+/// Floats per vertex: position, normal, colour, occlusion, material, bone, bone weight.
+pub const VF: u64 = 13
+
+pub fn sculpt(g: Pen, mut geo: Geo) -> Mesh {
+    let lo = v3(1000.0, 1000.0, 1000.0)
+    let hi = v3(-1000.0, -1000.0, -1000.0)
+    for i in 0..g.ps.len() {
+        let q = g.ps[i]
+        if q.cut { continue }
+        let a = q.a
+        let b = q.b
+        let r = fmax(fabs(q.r), fabs(q.s))
+        if q.k == 1 { a = sub(q.a, q.b)
+            b = add(q.a, q.b)
+            r = 0.0 }
+        if q.k == 2 { let m = hyp(q.b.x, q.b.z)
+            let hx = if q.s == 0.0 { q.b.x } else { m }
+            let hz = if q.s == 0.0 { q.b.z } else { m }
+            a = sub(q.a, v3(hx, q.b.y, hz))
+            b = add(q.a, v3(hx, q.b.y, hz))
+            r = 0.0 }
+        if q.k == 7 { a = sub(q.a, mul(q.b, 1.15))
+            b = add(q.a, mul(q.b, 1.15))
+            r = 0.0 }
+        if q.k == 3 { r += q.m * 1.6 }
+        if q.k == 4 { b = q.a
+            r = q.r + q.s }
+        if q.k == 5 { a = sub(q.a, v3(q.b.x, q.b.y, q.b.x))
+            b = add(q.a, v3(q.b.x, q.b.y, q.b.x))
+            r = 0.0 }
+        if q.k == 6 { a = sub(q.a, v3(q.b.x, q.b.x, q.b.y))
+            b = add(q.a, v3(q.b.x, q.b.x, q.b.y))
+            r = 0.0 }
+        lo = v3(fmin(lo.x, fmin(a.x, b.x) - r), fmin(lo.y, fmin(a.y, b.y) - r), fmin(lo.z, fmin(a.z, b.z) - r))
+        hi = v3(fmax(hi.x, fmax(a.x, b.x) + r), fmax(hi.y, fmax(a.y, b.y) + r), fmax(hi.z, fmax(a.z, b.z) + r))
+    }
+    let c = g.cell
+    let pad = g.rough + c * 2.0 + 0.01
+    lo = sub(lo, v3(pad, pad, pad))
+    hi = add(hi, v3(pad, pad, pad))
+    let nx = ((hi.x - lo.x) / c).to_u64() + 2
+    let ny = ((hi.y - lo.y) / c).to_u64() + 2
+    let nz = ((hi.z - lo.z) / c).to_u64() + 2
+    let val: Vec<f32> = Vec.filled(nx * ny * nz, 1.0)
+    // Coarse blocks first: most of the box is empty and never needs the full field.
+    let bs: u64 = 4
+    let br = c * 4.0 * 0.87 + c + g.rough * 1.2
+    let bz: u64 = 0
+    while bz < nz {
+        let by: u64 = 0
+        while by < ny {
+            let bx: u64 = 0
+            while bx < nx {
+                let m = v3(lo.x + (bx.to_f32() + 1.5) * c, lo.y + (by.to_f32() + 1.5) * c, lo.z + (bz.to_f32() + 1.5) * c)
+                let d = field(g, m)
+                if fabs(d) < br * 1.7 {
+                    for z in bz..std.num.min(bz + bs, nz) {
+                        for y in by..std.num.min(by + bs, ny) {
+                            for x in bx..std.num.min(bx + bs, nx) {
+                                val[(z * ny + y) * nx + x] = field(g, v3(lo.x + x.to_f32() * c, lo.y + y.to_f32() * c, lo.z + z.to_f32() * c))
+                            }
+                        }
+                    }
+                } else if d < 0.0 {
+                    for z in bz..std.num.min(bz + bs, nz) {
+                        for y in by..std.num.min(by + bs, ny) {
+                            for x in bx..std.num.min(bx + bs, nx) { val[(z * ny + y) * nx + x] = -1.0 }
+                        }
+                    }
+                }
+                bx += bs
+            }
+            by += bs
+        }
+        bz += bs
+    }
+    let first = geo.ib.len().to_u32()
+    let idx: Vec<u32> = Vec.filled(nx * ny * nz, 0)
+    let sx: u64 = 1
+    let sy = nx
+    let sz = nx * ny
+    let rad: f32 = 0.0
+    for z in 0..nz - 1 {
+        for y in 0..ny - 1 {
+            for x in 0..nx - 1 {
+                let o = z * sz + y * sy + x
+                let v0 = val[o]
+                let v1 = val[o + sx]
+                let v2 = val[o + sy]
+                let v3_ = val[o + sx + sy]
+                let v4 = val[o + sz]
+                let v5 = val[o + sz + sx]
+                let v6 = val[o + sz + sy]
+                let v7 = val[o + sz + sx + sy]
+                let neg = v0 < 0.0
+                if (v1 < 0.0) == neg && (v2 < 0.0) == neg && (v3_ < 0.0) == neg && (v4 < 0.0) == neg && (v5 < 0.0) == neg && (v6 < 0.0) == neg && (v7 < 0.0) == neg { continue }
+                let s = v3(0.0, 0.0, 0.0)
+                let n: f32 = 0.0
+                let vs = [v0, v1, v2, v3_, v4, v5, v6, v7]
+                for e in 0..12 {
+                    let (i, j) = edge(e)
+                    let a = vs[i]
+                    let b = vs[j]
+                    if (a < 0.0) != (b < 0.0) {
+                        let t = a / (a - b)
+                        let pa = corner(i)
+                        let pb = corner(j)
+                        s = add(s, mix3(pa, pb, t))
+                        n += 1.0
+                    }
+                }
+                let q = mul(s, 1.0 / n)
+                let p = v3(lo.x + (x.to_f32() + q.x) * c, lo.y + (y.to_f32() + q.y) * c, lo.z + (z.to_f32() + q.z) * c)
+                idx[o] = (geo.vb.len() / VF).to_u32()
+                rad = fmax(rad, len(p))
+                emit_vertex(g, p, mut geo)
+            }
+        }
+    }
+    for z in 1..nz - 1 {
+        for y in 1..ny - 1 {
+            for x in 1..nx - 1 {
+                let o = z * sz + y * sy + x
+                let neg = val[o] < 0.0
+                if (val[o + sx] < 0.0) != neg { quad(mut geo, idx[o - sy - sz], idx[o - sz], idx[o], idx[o - sy], neg) }
+                if (val[o + sy] < 0.0) != neg { quad(mut geo, idx[o - sx - sz], idx[o - sx], idx[o], idx[o - sz], neg) }
+                if (val[o + sz] < 0.0) != neg { quad(mut geo, idx[o - sx - sy], idx[o - sy], idx[o], idx[o - sx], neg) }
+            }
+        }
+    }
+    Mesh { first: first, count: geo.ib.len().to_u32() - first, rad: rad, piv: g.piv.clone(), lo_first: 0, lo_count: 0 }
+}
+
+fn edge(e: u64) -> (u64, u64) {
+    match e {
+        0 => (0, 1), 1 => (2, 3), 2 => (4, 5), 3 => (6, 7),
+        4 => (0, 2), 5 => (1, 3), 6 => (4, 6), 7 => (5, 7),
+        8 => (0, 4), 9 => (1, 5), 10 => (2, 6), _ => (3, 7),
+    }
+}
+fn corner(i: u64) -> V3 {
+    v3(if i & 1 != 0 { 1.0 } else { 0.0 }, if i & 2 != 0 { 1.0 } else { 0.0 }, if i & 4 != 0 { 1.0 } else { 0.0 })
+}
+
+fn quad(mut geo: Geo, a: u32, b: u32, c: u32, d: u32, flip: bool) {
+    if flip {
+        geo.ib.push(a)
+        geo.ib.push(b)
+        geo.ib.push(c)
+        geo.ib.push(a)
+        geo.ib.push(c)
+        geo.ib.push(d)
+    } else {
+        geo.ib.push(a)
+        geo.ib.push(c)
+        geo.ib.push(b)
+        geo.ib.push(a)
+        geo.ib.push(d)
+        geo.ib.push(c)
+    }
+}
+
+pub fn Geo.v(mut g: Geo, p: V3, n: V3, c: V3, ao: f32, mat: f32, bone: f32, w: f32) {
+    g.vb.push(p.x)
+    g.vb.push(p.y)
+    g.vb.push(p.z)
+    g.vb.push(n.x)
+    g.vb.push(n.y)
+    g.vb.push(n.z)
+    g.vb.push(c.x)
+    g.vb.push(c.y)
+    g.vb.push(c.z)
+    g.vb.push(ao)
+    g.vb.push(mat)
+    g.vb.push(bone)
+    g.vb.push(w)
+}
+
+fn emit_vertex(g: Pen, p: V3, mut geo: Geo) {
+    let e = g.cell * 0.5
+    let n = norm(v3(
+        field(g, v3(p.x + e, p.y, p.z)) - field(g, v3(p.x - e, p.y, p.z)),
+        field(g, v3(p.x, p.y + e, p.z)) - field(g, v3(p.x, p.y - e, p.z)),
+        field(g, v3(p.x, p.y, p.z + e)) - field(g, v3(p.x, p.y, p.z - e))))
+    // Occlusion straight from the field: how quickly does space open up along the normal?
+    let occ: f32 = 0.0
+    let k: f32 = 1.0
+    for i in 1..5 {
+        let h = g.cell * 2.2 * i.to_f32() * i.to_f32() * 0.5
+        occ += fmax(h - field(g, add(p, mul(n, h))), 0.0) / h * k
+        k *= 0.75
+    }
+    let ao = clamp(1.0 - occ * 0.42, 0.08, 1.0)
+    let tot: f32 = 0.00001
+    let col = v3(0.0, 0.0, 0.0)
+    let bone: f32 = 0.0
+    let bw: f32 = 0.0
+    let best: f32 = 1000.0
+    let mat: f32 = 0.0
+    let sharp = 1.6 / g.cell
+    let near: f32 = 1000.0
+    for i in 0..g.ps.len() {
+        let q = g.ps[i]
+        if q.cut { continue }
+        let d = prim_d(q, p)
+        if d < best {
+            best = d
+            mat = q.mat
+        }
+        if q.bone > 0.0 && d < near {
+            near = d
+            bone = q.bone
+        }
+    }
+    for i in 0..g.ps.len() {
+        let q = g.ps[i]
+        if q.cut { continue }
+        let d = prim_d(q, p) - best
+        if d < g.cell * 6.0 {
+            let w = fexp(0.0 - d * sharp)
+            tot += w
+            col = add(col, mul(q.c, w))
+            if q.bone == bone { bw += fexp(0.0 - d * sharp * 0.5) } else { bw -= 0.0 }
+        }
+    }
+    let all: f32 = 0.00001
+    for i in 0..g.ps.len() {
+        let q = g.ps[i]
+        if q.cut { continue }
+        let d = prim_d(q, p) - best
+        if d < g.cell * 9.0 { all += fexp(0.0 - d * sharp * 0.5) }
+    }
+    geo.v(p, n, mul(col, 1.0 / tot), ao, mat, bone, if bone > 0.0 { sat(bw / all) } else { 0.0 })
+}
+
+/// Sculpt every layer of a figure into one mesh.
+pub fn sculpt_all(move g: Pen, mut geo: Geo) -> Mesh {
+    let first = geo.ib.len().to_u32()
+    let rad: f32 = 0.0
+    if g.ps.len() > 0 { let m = sculpt(g, mut geo)
+        rad = m.rad }
+    if g.fine.len() > 0 {
+        let f = pen(g.fc)
+        f.ps = g.fine.clone()
+        let m = sculpt(f, mut geo)
+        rad = fmax(rad, m.rad)
+    }
+    if g.drape > 0 { drape_on(g.drape, mut geo) }
+    let count = geo.ib.len().to_u32() - first
+    let lf = first
+    let lc = count
+    if g.drape == 0 && count > 2400 {
+        lf = geo.ib.len().to_u32()
+        g.cell *= 2.3
+        g.rough *= 0.7
+        if g.ps.len() > 0 { let _m = sculpt(g, mut geo) }
+        if g.fine.len() > 0 {
+            let f = pen(g.fc * 2.7)
+            f.ps = g.fine.clone()
+            let _m = sculpt(f, mut geo)
+        }
+        lc = geo.ib.len().to_u32() - lf
+    }
+    Mesh { first: first, count: count, rad: rad, piv: g.piv.clone(), lo_first: lf, lo_count: lc }
+}
+
+test "a sphere sculpts to a closed shell" {
+    let p = pen(0.1)
+    p.ell(v3(0.0, 0.0, 0.0), v3(0.5, 0.5, 0.5))
+    let g = Geo { vb: [], ib: [] }
+    let m = sculpt(p, mut g)
+    assert m.count > 600
+    assert m.rad > 0.45 && m.rad < 0.55
+}

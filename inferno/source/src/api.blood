@@ -1,0 +1,444 @@
+/// The page's door into the game. JavaScript only draws what these return.
+namespace inferno
+
+fn mood() -> Mood {
+    Mood { sky: v3(0.03, 0.03, 0.04), hor: v3(0.2, 0.12, 0.08), fog: v3(0.12, 0.09, 0.08), dens: 0.022, key: v3(0.3, 0.8, 0.4), keyc: v3(1.0, 0.8, 0.6), amb_u: v3(0.16, 0.15, 0.17), amb_d: v3(0.07, 0.05, 0.05), ink: 0.55, expo: 1.0, sky_kind: 0.0, part: 6.0, part_n: 0.5, part_c: v3(1.0, 0.8, 0.6), liq: 0.0, liq_y: -100.0, ground: v3(0.34, 0.31, 0.29), ground2: v3(0.2, 0.18, 0.17), cloud: 0.5, shaft: 0.5 }
+}
+fn terr() -> Terr { Terr { kind: 0, hw: 5.0, slope: 0.0, left: 9.0, right: 9.0, blend: 16.0, rough: 0.9, bend: 5.0, len: 90.0, big: 6.0 } }
+
+fn new_world() -> World {
+    World {
+        canto: 0, t: 0.0, seed: 1, md: mood(), tr: terr(), it: [], li: [], fl: [], pt: [], hz: [], so: [],
+        geo: Geo { vb: [], ib: [] }, hf: Field { nx: 0, nz: 0, x0: 0.0, z0: 0.0, cell: 1.0, h: [], wear: [] }, wd: wardrobe(0), wv: wardrobe(1), fire: new_fire(), fine: [], cvb: [], cib: [], shaped: false, guided: false, mo: no_moves(), lampx: v3(0.0, 0.0, 0.0), real: [], tvb: [], tib: [], ms: [], used: Vec.filled(MESHES, false), out: [], inb: [], batch: [], aud: [], tex: [],
+        pl: Player { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vz: 0.0, yaw: 0.0, ph: 0.0, amp: 0.0, will: 1.0, sx: 0.0, sz: 0.0, stun: 0.0, px: 0.0, pz: 0.0 },
+        cam: Cam { yaw: 0.0, pitch: 0.13, x: 0.0, y: 0.0, z: 0.0, tx: 0.0, ty: 0.0, tz: 0.0, intro: 1.0, dist: 4.1 },
+        vg: Guide { x: 1.4, y: 0.0, z: -3.0, yaw: 0.0, ph: 0.0, amp: 0.0, on: true, v: 0.0, wait: -1 },
+        wind: 0.0, icy: false, heavy: 0.0, revers: false, dark: 0.0, ev: 0, ev_i: -1, near: -1,
+        ride_t: 0.0, ride_d: 20.0, ride_p: -1, ride_k: 0, ride_m: -1, endure: 0.0, state: 0, shake: 0.0, hurt: 0.0, fade: 0.0, angel: 0.0, invert: 0.0, marks: [],
+    }
+}
+
+fn World.enter(mut w: World, c: u32) {
+    w.canto = c
+    w.t = 0.0
+    w.seed = 7919 * (c + 1) + 13
+    w.md = mood()
+    w.tr = terr()
+    w.it.clear()
+    w.li.clear()
+    w.fl.clear()
+    w.pt.clear()
+    w.hz.clear()
+    w.so.clear()
+    w.wind = 0.0
+    w.icy = false
+    w.heavy = 0.0
+    w.revers = false
+    w.dark = 0.0
+    w.ride_t = 0.0
+    w.ride_d = 20.0
+    w.ride_p = -1
+    w.ride_k = 0
+    w.ride_m = -1
+    w.endure = 0.0
+    w.state = 0
+    w.shake = 0.0
+    w.hurt = 0.0
+    w.fade = 0.0
+    w.invert = 0.0
+    w.vg = Guide { x: 1.4, y: 0.0, z: -3.2, yaw: 0.0, ph: 0.0, amp: 0.0, on: true, v: 0.0, wait: -1 }
+    w.shaped = false
+    w.stage(c)
+    w.shape_land()
+    w.shaped = true
+    w.wd.warm = false
+    w.wv.warm = false
+    for i in 0..w.it.len() { let v = w.it[i]
+        w.it[i].y += w.hf.get(v.x, v.z) - ground(w.tr, v.x, v.z) }
+    let h = w.floor_at(0.0, 0.0)
+    w.pl = Player { x: 0.0, y: h, z: 0.0, vx: 0.0, vz: 0.0, yaw: 0.0, ph: 0.0, amp: 0.0, will: 1.0, sx: 0.0, sz: 0.0, stun: 0.0, px: 0.0, pz: 0.0 }
+    w.vg.y = w.floor_at(w.vg.x, w.vg.z)
+    w.cam = Cam { yaw: 0.0, pitch: 0.13, x: 0.0, y: h + 4.0, z: 4.0, tx: 0.0, ty: h + 1.0, tz: -4.0, intro: 1.0, dist: 4.1 }
+    w.build_ground()
+    w.build_models()
+}
+
+/// Dress both travellers for this frame.
+fn World.attire(mut w: World, dt: f32) {
+    let wind = v3(1.2 + w.wind * 1.4, 0.0, 1.0 + w.wind * 5.0)
+    if w.state == 1 && w.ride_k == 3 { wind = v3(3.0 * sin(w.t) + 5.0 * sin(w.pl.yaw), 1.5, 7.0 * cos(w.pl.yaw)) }
+    let a = v3(w.pl.x, w.pl.y, w.pl.z)
+    if w.state == 2 { a.y -= step01(0.0, 0.8, w.fade) * 0.9 }
+    let fa: f32 = if w.state == 1 { a.y - 40.0 } else { a.y }
+    let ba = body_from(w.mo.at(0, w.pl.ph, w.pl.amp + 0.02, w.t), a, w.pl.yaw, NECK_N, ARM_N)
+    w.wd.wear_on(ba, a, w.pl.yaw, fa, dt, wind, w.t, w.state == 1)
+    if w.vg.on {
+        let b = v3(w.vg.x, w.vg.y, w.vg.z)
+        let fb: f32 = if w.state == 1 { b.y - 40.0 } else { b.y }
+        let bb = body_from(w.mo.at(1, w.vg.ph, w.vg.amp + 0.02, w.t + 3.7), b, w.vg.yaw, NECK_N, ARM_N)
+        w.lampx = add(mix3(bb.al[3].a, bb.al[3].b, 0.62), v3(0.0, -0.01, 0.0))
+        w.wv.wear_on(bb, b, w.vg.yaw, fb, dt, wind, w.t + 5.0, w.state == 1)
+    }
+    w.cvb.clear()
+    for i in 0..4 { w.wd.parts[i].lay(mut w.fine, mut w.cvb) }
+    if w.vg.on { for i in 0..4 { w.wv.parts[i].lay(mut w.fine, mut w.cvb) } }
+    if w.cib.is_empty() {
+        let o: u32 = 0
+        for i in 0..4 { o += w.wd.parts[i].stitch(o, mut w.cib) }
+        for i in 0..4 { o += w.wv.parts[i].stitch(o, mut w.cib) }
+    }
+}
+
+fn World.vec(mut w: World, a: V3, d: f32) {
+    w.out.push(a.x)
+    w.out.push(a.y)
+    w.out.push(a.z)
+    w.out.push(d)
+}
+
+fn World.emit(mut w: World, v: Inst) {
+    w.inb.push(v.x)
+    w.inb.push(v.y)
+    w.inb.push(v.z)
+    w.inb.push(v.s)
+    w.inb.push(v.yaw)
+    w.inb.push(v.pitch)
+    w.inb.push(v.roll)
+    w.inb.push(v.ph)
+    w.inb.push(v.r)
+    w.inb.push(v.g)
+    w.inb.push(v.b)
+    w.inb.push(v.e)
+    w.inb.push(v.amp)
+    w.inb.push(v.pa)
+    w.inb.push(v.pb)
+    w.inb.push(v.ds)
+}
+
+/// Fill the frame header, the instance buffer and the batch list.
+fn World.show(mut w: World) {
+    w.out.clear()
+    let c = w.cam
+    let m = v3(0.0, 0.0, 0.0)
+    if w.shake > 0.0 { m = v3(sin(w.t * 47.0) * 0.07 * w.shake, sin(w.t * 53.0) * 0.07 * w.shake, 0.0) }
+    w.vec(add(v3(c.x, c.y, c.z), m), w.t)
+    w.vec(add(v3(c.tx, c.ty, c.tz), m), w.invert)
+    w.vec(v3(w.pl.x, w.pl.y, w.pl.z), w.pl.will)
+    w.vec(v3(w.hurt, w.fade, w.shake), w.cam.intro)
+    w.vec(v3(w.ev.to_f32(), w.ev_i.to_f32(), w.near.to_f32()), w.state.to_f32())
+    w.vec(v3(w.endure, w.dark, w.wind), w.pl.yaw)
+    w.vec(w.md.sky, w.md.sky_kind)
+    w.vec(w.md.hor, w.md.cloud)
+    w.vec(w.md.fog, w.md.dens)
+    w.vec(norm(w.md.key), w.md.shaft)
+    w.vec(w.md.keyc, w.md.ink)
+    w.vec(w.md.amb_u, w.md.expo)
+    w.vec(w.md.amb_d, w.md.liq)
+    w.vec(w.md.ground, w.md.liq_y)
+    w.vec(w.md.ground2, w.md.part)
+    w.vec(w.md.part_c, w.md.part_n)
+    // 16: lantern. Then the seven nearest lights.
+    let vy = w.vg.yaw
+    let lx = w.lampx.x
+    let lz = w.lampx.z
+    let fl = 0.9 + 0.1 * sin(w.t * 11.0) * sin(w.t * 7.3)
+    let on: f32 = if w.vg.on { 1.0 } else { 0.0 }
+    let lamp: f32 = if w.dark > 0.0 { 2.0 } else { 1.0 }
+    w.vec(v3(lx, w.lampx.y - 0.19, lz), 11.0 + 3.0 * w.dark)
+    w.vec(v3(3.4 * fl * on * lamp, 1.95 * fl * on * lamp, 0.85 * fl * on * lamp), 1.0)
+    let taken: Vec<bool> = Vec.filled(w.li.len(), false)
+    for s in 0..7 {
+        let best: f32 = 1.0e9
+        let bi: u64 = 100000
+        for i in 0..w.li.len() {
+            if taken[i] { continue }
+            let l = w.li[i]
+            let d = hyp(l.x - w.pl.x + sin(c.yaw) * 5.0, l.z - w.pl.z + cos(c.yaw) * 5.0) - l.rad * 0.9
+            if d < best { best = d
+                bi = i }
+        }
+        if bi < 100000 {
+            taken[bi] = true
+            let l = w.li[bi]
+            let k = 1.0 - l.flick * (0.5 + 0.5 * sin(w.t * 9.0 + bi.to_f32() * 2.1) * sin(w.t * 5.7 + bi.to_f32()))
+            // Fade far lights in and out so the hand-over never pops.
+            k *= 1.0 - step01(38.0, 58.0, best)
+            w.vec(v3(l.x, l.y, l.z), l.rad)
+            w.vec(v3(l.r * k, l.g * k, l.b * k), 1.0)
+        } else {
+            w.vec(v3(0.0, -500.0, 0.0), 1.0)
+            w.vec(v3(0.0, 0.0, 0.0), 0.0)
+        }
+    }
+    // 32: flames, then encounter glows.
+    let nf: f32 = 0.0
+    let at_n = w.out.len()
+    w.vec(v3(0.0, 0.0, 0.0), 0.0)
+    for i in 0..w.fl.len() + w.marks.len() {
+        let f = if i < w.fl.len() { w.fl[i] } else { w.marks[i - w.fl.len()] }
+        if hyp(f.x - c.x, f.z - c.z) > 92.0 || nf > 158.0 { continue }
+        w.vec(v3(f.x, f.y, f.z), f.h)
+        w.vec(v3(f.w, f.hue, f.seed), 0.0)
+        nf += 1.0
+    }
+    w.out[at_n] = nf
+    let np: f32 = 0.0
+    for i in 0..w.pt.len() {
+        let p = w.pt[i]
+        if p.glow < 0.02 { continue }
+        let y = w.floor_at(p.x, p.z)
+        w.vec(v3(p.x, y, p.z), if p.done { 0.0 } else { p.glow })
+        np += 1.0
+    }
+    if w.next_pt() < 0 { let z = 0.0 - w.tr.len
+        let x = path_x(w.tr, z)
+        w.vec(v3(x, w.floor_at(x, z), z), if w.canto == 34 { 0.4 } else { 1.4 })
+        np += 1.0 }
+    w.out[at_n + 1] = np
+
+    w.inb.clear()
+    w.batch.clear()
+    let fx = c.tx - c.x
+    let fz = c.tz - c.z
+    let fy = c.ty - c.y
+    let fl2 = fmax(sqrt(fx * fx + fz * fz + fy * fy), 0.001)
+    let range = clamp(3.4 / fmax(w.md.dens, 0.001), 60.0, 190.0)
+    for k in 1..MESHES {
+        if w.ms[k].count == 0 { continue }
+        let start = (w.inb.len() / 16).to_u32()
+        let near: u32 = 0
+        let hi: u32 = 0
+        let id = k.to_u32()
+        if id == DANTE {
+            let v = blank(DANTE)
+            v.x = w.pl.x
+            v.y = w.pl.y
+            v.z = w.pl.z
+            v.yaw = w.pl.yaw
+            v.ph = w.pl.ph
+            v.amp = w.pl.amp + 0.02
+            v.roll = 0.0
+            v.ds = 0.0
+            if w.state == 2 { v.pitch = 0.0 - step01(0.0, 0.7, w.fade) * 1.5
+                v.y += step01(0.0, 0.7, w.fade) * 0.2 }
+            w.emit(v)
+        }
+        if w.vg.on && (id == VIRGIL || id == LANTERN) {
+            let v = blank(id)
+            v.x = w.vg.x
+            v.y = w.vg.y
+            v.z = w.vg.z
+            v.yaw = w.vg.yaw
+            v.ph = w.vg.ph
+            v.amp = w.vg.amp + 0.02
+            v.ds = 0.1
+            if id == LANTERN { v.x = lx
+                v.y = w.lampx.y
+                v.z = lz
+                v.amp = 0.0
+                v.roll = sin(w.vg.ph) * 0.2 * w.vg.amp } else { v.pa = 0.55 }
+            w.emit(v)
+        }
+        let rad = w.ms[k].rad
+        for far in 0..3 { if far == 1 { hi = (w.inb.len() / 16).to_u32() - start }
+        if far == 2 { near = (w.inb.len() / 16).to_u32() - start }
+        for i in 0..w.it.len() {
+            if w.it[i].m != id || w.it[i].hide { continue }
+            let v = w.it[i]
+            let r = rad * v.s
+            if w.is_real(k) { v.ds = std.f32.fract(i.to_f32() * 0.618034 + 0.13) }
+            let dx = v.x - c.x
+            let dy = v.y - c.y
+            let dz = v.z - c.z
+            let al = (dx * fx + dy * fy + dz * fz) / fl2
+            if al < 0.0 - r - 6.0 || al > range + r { continue }
+            let d2 = dx * dx + dy * dy + dz * dz
+            // Near figures in full, middle distance lighter, far ones lighter still and without shadows.
+            let band: u64 = if d2 < (13.0 + r * 3.0) * (13.0 + r * 3.0) { 0 } else if d2 < (30.0 + r) * (30.0 + r) { 1 } else { 2 }
+            if band != far { continue }
+            let off = sqrt(d2 - al * al)
+            if off > fmax(al, 0.0) * 1.15 + r * 1.6 + 5.0 { continue }
+            w.emit(v)
+        } }
+        let n = (w.inb.len() / 16).to_u32() - start
+        if hi > 0 {
+            w.batch.push(id)
+            w.batch.push(start)
+            w.batch.push(hi)
+            w.batch.push(hi)
+        }
+        if n > hi {
+            w.batch.push(id + 100)
+            w.batch.push(start + hi)
+            w.batch.push(n - hi)
+            w.batch.push(near - hi)
+        }
+    }
+}
+
+@export("inf_open")
+pub fn api_open() -> u64 {
+    let w = new_world()
+    // Let the fire find its rhythm before anyone sees it.
+    for i in 0..190 { w.fire.step(0.02) }
+    std.hot.box_new<World>(move w)
+}
+
+@export("inf_enter")
+pub fn api_enter(h: u64, c: u32) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    defer { std.hot.box_put<World>(h, move w) }
+    w.enter(c)
+    1
+}
+
+@export("inf_tick")
+pub fn api_tick(h: u64, dt: f32, mx: f32, my: f32, lx: f32, ly: f32, bits: u32, prog: f32) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    defer { std.hot.box_put<World>(h, move w) }
+    if w.canto == 0 { return 0 }
+    w.tick(clamp(dt, 0.0, 0.06), Input { mx: mx, my: my, lx: lx, ly: ly, act: bits & 1 != 0, run: bits & 2 != 0, auto: bits & 4 != 0, prog: prog, aspect: 1.0 })
+    w.attire(clamp(dt, 0.004, 0.034))
+    w.fire.step(clamp(dt, 0.008, 0.034))
+    w.show()
+    w.out.len().to_u32()
+}
+
+/// The page hands over what was recorded from life: 0 joint tracks, 1 their table, 2 which models it draws itself.
+@export("inf_feed")
+pub fn api_feed(h: u64, what: u32, a: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    defer { std.hot.box_put<World>(h, move w) }
+    match what {
+        0 => { w.mo.a.clear()
+            for i in 0..a.len() { w.mo.a.push(a[i]) } }
+        1 => { w.mo.tab.clear()
+            for i in 0..12 { w.mo.tab.push(a[i].to_u64()) }
+            for i in 0..4 { w.mo.stride[i] = a[12 + i] }
+            for i in 0..2 { w.mo.rest[i] = a[16 + i] } }
+        _ => { w.real.clear()
+            for i in 0..a.len() { w.real.push(a[i] > 0.5) } }
+    }
+    1
+}
+/// Test helper: jump the walker along the way.
+@export("inf_warp")
+pub fn api_warp(h: u64, z: f32, dx: f32, yaw: f32, pitch: f32, done: u32) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    defer { std.hot.box_put<World>(h, move w) }
+    w.cam.intro = 0.0
+    w.pl.x = path_x(w.tr, z) + dx
+    w.pl.z = z
+    w.pl.y = w.floor_at(w.pl.x, z)
+    w.pl.sx = w.pl.x
+    w.pl.sz = z
+    w.pl.yaw = yaw
+    w.cam.yaw = yaw
+    w.cam.pitch = pitch
+    w.vg.z = z - 3.4
+    w.vg.x = path_x(w.tr, w.vg.z) + 1.5
+    w.vg.y = w.floor_at(w.vg.x, w.vg.z)
+    for i in 0..w.pt.len() { if i < done.to_u64() { w.pt[i].done = true } }
+    1
+}
+
+@export("inf_sound")
+pub fn api_sound(h: u64, kind: u32) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    defer { std.hot.box_put<World>(h, move w) }
+    w.synth(kind)
+    w.aud.len().to_u32()
+}
+
+@export("inf_grain")
+pub fn api_grain(h: u64, layer: u32) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    defer { std.hot.box_put<World>(h, move w) }
+    w.grain_layer(layer)
+    w.tex.len().to_u32()
+}
+
+/// Lengths: 0 model vertices, 1 model indices, 2 ground vertices, 3 ground indices, 4 frame, 5 instances, 6 batches, 7 sound, 8 texture.
+@export("inf_len")
+pub fn api_len(h: u64, what: u32) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    defer { std.hot.box_put<World>(h, move w) }
+    match what {
+        0 => w.geo.vb.len().to_u32(),
+        1 => w.geo.ib.len().to_u32(),
+        2 => w.tvb.len().to_u32(),
+        3 => w.tib.len().to_u32(),
+        4 => w.out.len().to_u32(),
+        5 => w.inb.len().to_u32(),
+        6 => w.batch.len().to_u32(),
+        7 => w.aud.len().to_u32(),
+        8 => w.tex.len().to_u32(),
+        9 => w.cvb.len().to_u32(),
+        10 => w.cib.len().to_u32(),
+        11 => w.fire.t.len().to_u32(),
+        12 => w.pt.len().to_u32(),
+        _ => w.it.len().to_u32(),
+    }
+}
+
+fn copy_f(a: [f32], mut out: [f32]) {
+    let n = std.num.min(a.len(), out.len())
+    for i in 0..n { out[i] = a[i] }
+}
+fn copy_u(a: [u32], mut out: [u32]) {
+    let n = std.num.min(a.len(), out.len())
+    for i in 0..n { out[i] = a[i] }
+}
+
+@export("inf_floats")
+pub fn api_floats(h: u64, what: u32, mut out: [f32]) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    defer { std.hot.box_put<World>(h, move w) }
+    let n = out.len()
+    match what {
+        0 => copy_f(w.geo.vb, mut out[0u64..n]),
+        2 => copy_f(w.tvb, mut out[0u64..n]),
+        4 => copy_f(w.out, mut out[0u64..n]),
+        5 => copy_f(w.inb, mut out[0u64..n]),
+        9 => copy_f(w.cvb, mut out[0u64..n]),
+        11 => copy_f(w.fire.t, mut out[0u64..n]),
+        _ => copy_f(w.aud, mut out[0u64..n]),
+    }
+}
+@export("inf_ints")
+pub fn api_ints(h: u64, what: u32, mut out: [u32]) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    defer { std.hot.box_put<World>(h, move w) }
+    let n = out.len()
+    match what {
+        1 => copy_u(w.geo.ib, mut out[0u64..n]),
+        3 => copy_u(w.tib, mut out[0u64..n]),
+        10 => copy_u(w.cib, mut out[0u64..n]),
+        _ => copy_u(w.batch, mut out[0u64..n]),
+    }
+}
+@export("inf_bytes")
+pub fn api_bytes(h: u64, mut out: [u8]) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    defer { std.hot.box_put<World>(h, move w) }
+    let n = std.num.min(w.tex.len(), out.len())
+    for i in 0..n { out[i] = w.tex[i] }
+}
+/// Model table: first index, count, then eight hinge points for each model.
+@export("inf_models")
+pub fn api_models(h: u64, mut out: [f32]) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    defer { std.hot.box_put<World>(h, move w) }
+    for i in 0..w.ms.len() {
+        let o = i * 28
+        out[o] = w.ms[i].first.to_f32()
+        out[o + 1] = w.ms[i].count.to_f32()
+        for j in 0..w.ms[i].piv.len() {
+            out[o + 2 + j * 3] = w.ms[i].piv[j].x
+            out[o + 3 + j * 3] = w.ms[i].piv[j].y
+            out[o + 4 + j * 3] = w.ms[i].piv[j].z
+        }
+        out[o + 26] = w.ms[i].lo_first.to_f32()
+        out[o + 27] = w.ms[i].lo_count.to_f32()
+    }
+}
