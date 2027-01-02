@@ -1,0 +1,6 @@
+Package {
+    name: "doodles"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["vd_*"] }
+}

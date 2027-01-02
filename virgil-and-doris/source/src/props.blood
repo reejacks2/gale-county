@@ -1,0 +1,172 @@
+/// Props, bubbles and the living room, carried over from the first game.
+namespace doodles
+
+pub const INK: u32 = 0x2b1218
+
+pub fn biscuit(mut p: Pen, x: f32, y: f32, s: f32, rot: f32) {
+    p.save()
+    p.move_by(x, y)
+    p.turn(rot)
+    p.scale(s, s)
+    for k in 0..2 {
+        let e: f32 = if k == 0 { 2.2 } else { 0.0 }
+        let c: u32 = if k == 0 { 0x4a2413 } else { 0xf0c27c }
+        p.rrect(-7.0 - e, -3.0 - e, 14.0 + e * 2.0, 6.0 + e * 2.0, 2.0, c)
+        for c4 in 0..4 {
+            p.ell(if c4 < 2 { -7.5 } else { 7.5 }, if c4 % 2 == 0 { -3.4 } else { 3.4 }, 3.8 + e, 3.8 + e, 0.0, c)
+        }
+    }
+    p.rrect(-7.0, -4.4, 12.0, 2.2, 1.0, 0xffe3ae)
+    p.restore()
+}
+
+pub fn ball(mut p: Pen, x: f32, y: f32, r: f32, rot: f32, got: bool) {
+    p.save()
+    p.move_by(x, y)
+    p.turn(rot)
+    p.ell(0.0, 0.0, r + 2.0, r + 2.0, 0.0, if got { 0x33420f } else { 0x2b1a14 })
+    p.ell(0.0, 0.0, r, r, 0.0, if got { 0xcfea35 } else { 0x6e5a4e })
+    if got {
+        p.ell(-r * 0.3, -r * 0.35, r * 0.4, r * 0.3, 0.0, 0xeaff7d)
+        p.begin()
+        p.arc(-r * 1.1, 0.0, r * 0.95, r * 0.95, 0.0, -0.95, 0.95)
+        p.stroke(0xffffff, 1.0, r * 0.2)
+        p.begin()
+        p.arc(r * 1.1, 0.0, r * 0.95, r * 0.95, 0.0, 2.2, 4.08)
+        p.stroke(0xffffff, 1.0, r * 0.2)
+    }
+    p.restore()
+}
+
+fn steak(mut p: Pen, x: f32, y: f32) {
+    p.fluff(x, y, 13.5, 10.0, 7, 0.05, 0.3, 0x4a1a18)
+    p.fluff(x, y, 11.0, 7.6, 7, 0.05, 0.3, 0xfbe2d2)
+    p.fluff(x + 0.5, y + 0.4, 8.6, 5.6, 7, 0.05, 0.3, 0xe0574f)
+    p.ell(x + 3.0, y - 1.0, 2.6, 2.2, 0.0, 0xfff6ec)
+}
+
+pub fn paw(mut p: Pen, x: f32, y: f32, s: f32, col: u32) {
+    p.ell(x, y + 2.5 * s, 4.6 * s, 3.6 * s, 0.0, col)
+    p.ell(x - 5.5 * s, y - 2.0 * s, 1.9 * s, 2.4 * s, -0.4, col)
+    p.ell(x - 1.9 * s, y - 4.5 * s, 1.9 * s, 2.5 * s, 0.0, col)
+    p.ell(x + 1.9 * s, y - 4.5 * s, 1.9 * s, 2.5 * s, 0.0, col)
+    p.ell(x + 5.5 * s, y - 2.0 * s, 1.9 * s, 2.4 * s, 0.4, col)
+}
+
+pub fn bubble(mut p: Pen, s: str, x: f32, y: f32, left: f32, right: f32) {
+    let wd = s.len().to_f32() * 7.3 + 20.0
+    let bx = std.f32.clamp(x - wd * 0.5, left + 4.0, std.f32.max(left + 4.0, right - wd - 4.0))
+    for k in 0..2 {
+        let e: f32 = if k == 0 { 2.5 } else { 0.0 }
+        let c: u32 = if k == 0 { INK } else { 0xfffaf0 }
+        p.rrect(bx - e, y - 27.0 - e, wd + e * 2.0, 25.0 + e * 2.0, 11.0, c)
+        p.begin()
+        p.m(x - 6.0 - e, y - 4.0)
+        p.l(x + e, y + 7.0 + e)
+        p.l(x + 7.0 + e, y - 4.0)
+        p.close()
+        p.fill(c, 1.0)
+    }
+    p.text(s, bx + wd * 0.5, y - 9.0, 15.5, 1.0, 0x3a1f14, 0, 0.0, wd - 14.0)
+}
+
+fn key(mut p: Pen, b: Btn, face: u32, low: u32, down: bool) {
+    let d: f32 = if down { 4.0 } else { 0.0 }
+    p.rrect(b.x - 2.5, b.y - 2.5 + d, b.w + 5.0, b.h + 9.0 - d, 18.0, INK)
+    p.rrect(b.x, b.y + d, b.w, b.h + 4.0 - d, 16.0, low)
+    p.rrect(b.x, b.y + d, b.w, b.h - 3.0, 16.0, face)
+    p.rrect(b.x + 7.0, b.y + d + 4.0, b.w - 14.0, 4.0, 2.0, 0xffffff)
+}
+
+pub fn inside(b: Btn, x: f32, y: f32, pad: f32) -> bool { x > b.x - pad && x < b.x + b.w + pad && y > b.y - pad && y < b.y + b.h + pad }
+
+fn room(mut p: Pen, v: View, fy: f32, t: f32) {
+    let vw = v.vw
+    let c = vw * 0.5
+    p.rect(0.0, 0.0, vw, v.vh, 0xf0e2cb)
+    p.rect(0.0, fy - 14.0, vw, 14.0, 0xfffaf0)
+    // French doors on to the patio
+    p.rect(c - 118.0, fy - 300.0, 236.0, 300.0, 0xfffaf0)
+    for k in 0..2 {
+        let x = c - 106.0 + k.to_f32() * 112.0
+        p.save()
+        p.begin()
+        p.box_path(x, fy - 286.0, 100.0, 246.0, 3.0)
+        p.blend(0.0, fy - 286.0, 0.0, fy - 40.0, 0x7cc9f2, 0xfff0c8)
+        p.begin()
+        p.box_path(x, fy - 286.0, 100.0, 246.0, 3.0)
+        p.clip()
+        p.fluff(x + 20.0, fy - 150.0, 50.0, 40.0, 10, 0.15, 0.0, 0x6cc05a)
+        p.fluff(x + 86.0, fy - 140.0, 44.0, 44.0, 10, 0.15, 1.0, 0x55a84a)
+        p.rect(x, fy - 120.0, 100.0, 90.0, 0xd6a878)
+        p.rect(x, fy - 92.0, 100.0, 2.0, 0xb98658)
+        p.rect(x, fy - 62.0, 100.0, 2.0, 0xb98658)
+        p.restore()
+        p.rect(x + 48.0, fy - 286.0, 4.0, 246.0, 0xfffaf0)
+        for r in 1..4 { p.rect(x, fy - 286.0 + r.to_f32() * 61.0, 100.0, 4.0, 0xfffaf0) }
+    }
+    p.rect(c - 1.5, fy - 300.0, 3.0, 300.0, 0xd8c8ae)
+    // Green curtain
+    for i in 0i32..5 {
+        let x = c - 196.0 + i.to_f32() * 16.0
+        p.begin()
+        p.m(x, fy - 330.0)
+        p.l(x + 17.0, fy - 330.0)
+        p.q(x + 20.0 + std.f32.sin(t + i.to_f32()) * 1.5, fy - 150.0, x + 17.0, fy - 2.0)
+        p.l(x, fy - 2.0)
+        p.close()
+        p.fill(if i % 2 == 0 { 0x1f4a3c } else { 0x2c6350 }, 1.0)
+    }
+    p.seg(c - 208.0, fy - 330.0, c + 140.0, fy - 330.0, 7.0, 0x6b3a1f)
+    // Hardwood
+    p.rect(0.0, fy, vw, v.vh - fy + 2.0, 0x8c3f26)
+    for r in 0i32..14 {
+        let y = fy + r.to_f32() * 26.0
+        if y > v.vh { break }
+        p.rect(0.0, y, vw, 2.0, 0x6b2c1a)
+        for j in 0i32..8 { p.rect(hash(r * 9 + j) * 60.0 + j.to_f32() * 130.0 - 30.0, y, 2.0, 26.0, 0x6b2c1a) }
+    }
+    // Sunlight across the floor
+    p.begin()
+    p.m(c - 100.0, fy)
+    p.l(c + 100.0, fy)
+    p.l(c + 190.0, fy + 120.0)
+    p.l(c - 40.0, fy + 120.0)
+    p.close()
+    p.fill(0xffd9a0, 0.2)
+}
+
+fn big_bed(mut p: Pen, x: f32, y: f32, front: bool) {
+    if !front {
+        p.rrect(x - 133.0, y - 52.0, 266.0, 66.0, 26.0, INK)
+        p.rrect(x - 130.0, y - 49.0, 260.0, 60.0, 24.0, 0x8f959c)
+        p.fluff(x, y - 18.0, 112.0, 22.0, 30, 0.1, 0.0, 0xe6dccb)
+        return
+    }
+    p.rrect(x - 133.0, y - 11.0, 266.0, 31.0, 14.0, INK)
+    p.rrect(x - 130.0, y - 8.0, 260.0, 25.0, 12.0, 0xb4bac1)
+    p.rrect(x - 122.0, y - 5.0, 244.0, 4.0, 2.0, 0xd3d8dd)
+}
+
+fn caption(mut p: Pen, v: View, a: str, b: str, y: f32) {
+    let bw = std.f32.min(v.vw - 24.0, 420.0)
+    let x = v.vw * 0.5 - bw * 0.5
+    p.rrect(x - 3.0, y - 3.0, bw + 6.0, 74.0, 17.0, INK)
+    p.rrect(x, y, bw, 68.0, 14.0, 0xfffaf0)
+    if b.len() == 0 {
+        p.text(a, v.vw * 0.5, y + 42.0, 21.0, 1.0, 0x3a1f14, 0, 0.0, bw - 26.0)
+    } else {
+        p.text(a, v.vw * 0.5, y + 29.0, 20.0, 1.0, 0x3a1f14, 0, 0.0, bw - 26.0)
+        p.text(b, v.vw * 0.5, y + 54.0, 20.0, 1.0, 0x3a1f14, 0, 0.0, bw - 26.0)
+    }
+}
+
+fn ease(a: f32, b: f32, t: f32) -> f32 { std.f32.smoothstep(a, b, t) }
+
+fn veil(mut p: Pen, v: View, a: f32) {
+    p.begin()
+    p.box_path(0.0, 0.0, v.vw, v.vh, 0.0)
+    p.fill(0x1a0d10, a)
+}
+
+pub fn hash(i: i32) -> f32 { std.f32.fract(std.f32.abs(std.f32.sin(i.to_f32() * 12.9898 + 3.1) * 437.585)) }

@@ -1,0 +1,204 @@
+/// Virgil and Doris, drawn from their photos.
+namespace doodles
+
+pub const VIRGIL: u32 = 0
+pub const DORIS: u32 = 1
+
+@derive(Copy)
+pub struct Pose {
+    pub t: f32 = 0.0
+    /// Stride angle and how hard the dog is running, 0 to 1.
+    pub ph: f32 = 0.0
+    pub sp: f32 = 0.0
+    pub air: bool = false
+    pub up: f32 = 0.0
+    pub bark: f32 = 0.0
+    pub lie: bool = false
+    pub sleep: bool = false
+    pub happy: bool = false
+    pub sad: bool = false
+    pub zoom: bool = false
+}
+
+@derive(Copy)
+struct Coat { base: u32, lit: u32, dark: u32, ear: u32, paw: u32, face: u32, band: u32, n: u64, amp: f32 }
+
+fn coat(k: u32) -> Coat {
+    if k == VIRGIL {
+        Coat { base: 0xdca865, lit: 0xedc284, dark: 0xb57c40, ear: 0xc98d4a, paw: 0xe2b272, face: 0xf0cb92, band: 0xc9252d, n: 17, amp: 0.05 }
+    } else {
+        Coat { base: 0xeec88f, lit: 0xfbe6c0, dark: 0xc2935a, ear: 0xd79a56, paw: 0xfff3dd, face: 0xfff0d2, band: 0xc9252d, n: 12, amp: 0.15 }
+    }
+}
+
+fn leg(mut p: Pen, hx: f32, hy: f32, fx: f32, fy: f32, w: f32, col: u32, paw: u32, back: f32) {
+    p.begin()
+    p.m(hx, hy)
+    p.q((hx + fx) * 0.5 + back, (hy + fy) * 0.5, fx, fy - 4.0)
+    p.cord(col, w)
+    p.fluff(fx + 1.5, fy - 3.6, 5.6, 3.8, 7, 0.08, 0.0, paw)
+}
+
+/// Draws one dog facing right with its feet at (0, 0), about 66 units tall.
+fn dog_parts(mut p: Pen, k: u32, q: Pose) {
+    let c = coat(k)
+    let run = q.sp
+    let bob = std.f32.abs(std.f32.sin(q.ph)) * 3.0 * run + std.f32.sin(q.t * 2.6) * 0.5
+    let by: f32 = if q.lie { -13.0 } else { -29.0 - bob }
+    let pitch: f32 = if q.air { std.f32.clamp(q.up * 0.0006, -0.3, 0.3) } else { std.f32.sin(q.ph * 2.0) * 0.05 * run }
+    p.save()
+    p.move_by(0.0, by)
+    p.turn(pitch)
+    p.move_by(0.0, -by)
+    // Tail, always going
+    let wag = std.f32.sin(q.t * if q.happy { 19.0 } else { 9.0 }) * if q.sleep || q.sad { 0.05 } else { 0.3 }
+    let tl: f32 = if q.sad || q.lie { 0.75 } else { -0.75 }
+    p.save()
+    p.move_by(-20.0, by - 4.0)
+    p.turn(-tl * 0.9 + wag)
+    p.fluff(-9.0, 0.0, 9.0, 4.5, 9, 0.12, 0.0, c.ear)
+    p.fluff(-17.0, 0.0, 9.5, 7.5, 10, 0.16, 0.0, c.ear)
+    p.fluff(-17.0, -2.0, 6.0, 4.5, 8, 0.16, 0.0, c.base)
+    p.restore()
+    // Legs
+    if q.lie {
+        leg(mut p, 12.0, -9.0, 31.0, 0.0, 9.0, c.dark, c.base, 0.0)
+        leg(mut p, -14.0, -9.0, -2.0, 0.0, 11.0, c.dark, c.base, 0.0)
+    } else {
+        let hip = by + 9.0
+        let amp = 14.0 * run
+        for i in 0..4 {
+            let front = i % 2 == 1
+            let far = i < 2
+            let off: f32 = match i { 0 => 0.0, 1 => 2.5, 2 => 0.7, _ => 3.2 }
+            let hx: f32 = if front { 13.0 } else { -13.0 }
+            let d: f32 = if far { 3.5 } else { -1.0 }
+            let fx = hx + d + std.f32.sin(q.ph + off) * amp
+            let fy = -std.f32.max(0.0, std.f32.cos(q.ph + off)) * 9.0 * run
+            if q.air {
+                let s: f32 = if q.up < 0.0 { 1.0 } else { 0.45 }
+                fx = hx + d + if front { 13.0 * s } else { -12.0 * s }
+                fy = -7.0 + if front { -4.0 * s } else { 2.0 }
+            }
+            let col = if far { c.dark } else { c.base }
+            leg(mut p, hx + d, hip, fx, fy, if k == VIRGIL { 9.0 } else { 9.5 }, col, if far { c.base } else { c.paw }, if front { 1.0 } else { -3.5 })
+        }
+    }
+    // Body
+    p.fluff(-8.0, by, 15.5, 12.5, c.n, c.amp, 0.0, c.base)
+    p.fluff(8.0, by - 1.5, 15.0, 13.5, c.n, c.amp, 0.0, c.base)
+    if !p.ink {
+        p.fluff(-6.0, by - 5.0, 13.0, 6.0, c.n, c.amp, 0.05, c.lit)
+        p.fluff(7.0, by - 6.5, 11.5, 6.0, c.n, c.amp, 0.0, c.lit)
+        p.curl(-13.0, by + 2.0, 2.4, 1.0, c.dark)
+        p.curl(-4.0, by + 5.0, 2.2, 2.0, c.dark)
+        p.curl(4.0, by + 1.0, 2.4, 0.5, c.dark)
+        p.curl(-8.0, by - 5.0, 2.0, 3.0, c.dark)
+    }
+    // Head
+    let hd: f32 = if q.lie { if q.sleep { 9.0 } else { 2.0 } } else if q.sad { 6.0 } else { 0.0 }
+    let hx: f32 = if q.lie { 23.0 } else { 20.0 }
+    let hy = by - 19.0 + hd + std.f32.sin(q.ph * 2.0) * 1.4 * run
+    p.save()
+    p.move_by(hx, hy)
+    p.turn(if q.sleep { 0.22 } else { -q.bark * 0.28 })
+    // Neck and bandana
+    p.fluff(-7.0, 11.0, 9.5, 10.0, 10, c.amp, 0.3, c.base)
+    bandana(mut p, k, c.band)
+    let flap = std.f32.clamp(q.up * 0.0016, -0.9, 0.9) + std.f32.sin(q.ph * 2.0) * 0.22 * run + if q.zoom { 1.1 } else { 0.0 }
+    // Far ear
+    p.save()
+    p.move_by(4.0, -8.0)
+    p.turn(0.1 + flap * 0.6)
+    p.fluff(-4.0, 8.0, 5.0, 10.0, 9, c.amp + 0.05, 0.1, c.dark)
+    p.restore()
+    // Skull and topknot
+    p.fluff(0.0, 0.0, 14.0, 12.5, 15, c.amp + 0.02, 0.0, c.base)
+    p.fluff(1.5, -8.0, 11.5, 7.0, 11, c.amp + 0.08, -0.1, c.lit)
+    // Jaw and muzzle
+    let jaw = q.bark * 6.0 + if q.happy || run > 0.5 { 2.0 } else { 0.0 }
+    if jaw > 0.5 {
+        p.ell(11.0, 7.0 + jaw * 0.6, 7.0, 3.5 + jaw * 0.4, 0.2, 0x5a1d1d)
+        if q.bark < 0.2 {
+            let tg = std.f32.sin(q.t * 11.0) * 1.2
+            p.fluff(12.0, 11.0 + tg, 3.6, 6.0, 6, 0.0, -0.1, 0xf07f8c)
+        }
+        p.fluff(8.0, 9.5 + jaw, 7.0, 3.4, 8, c.amp, 0.25, c.face)
+    }
+    p.fluff(12.0, 3.0, 9.5, 7.4, 11, c.amp + 0.03, 0.05, c.face)
+    if !p.ink {
+        if jaw <= 0.5 {
+            p.begin()
+            p.m(18.5, 7.0)
+            p.q(13.0, 11.0, 7.0, 8.0)
+            p.stroke(0x5a3320, 1.0, 1.5)
+        }
+        p.curl(-4.0, -9.0, 2.6, 0.4, c.dark)
+        p.curl(4.0, -12.0, 2.4, 1.5, c.dark)
+        p.curl(-6.0, 1.0, 2.2, 2.4, c.dark)
+        // Nose
+        p.ell(20.0, -0.6, 4.2, 3.5, 0.15, 0x2a1a18)
+        p.ell(19.3, -1.9, 1.5, 0.9, 0.2, 0x8d7770)
+        // Eye and brow
+        if q.sleep {
+            p.begin()
+            p.m(3.0, -2.5)
+            p.q(6.0, 0.5, 9.0, -2.5)
+            p.stroke(0x2a1a18, 1.0, 1.9)
+        } else {
+            p.ell(6.5, -3.0, 2.9, 3.3, 0.0, 0x1d1210)
+            p.ell(7.5, -4.3, 1.1, 1.1, 0.0, 0xffffff)
+            p.begin()
+            if q.sad {
+                p.m(3.0, -8.0)
+                p.q(6.0, -10.0, 9.5, -9.5)
+            } else {
+                p.m(3.0, -8.5)
+                p.q(7.0, -10.8, 10.0, -7.4)
+            }
+            p.stroke(c.dark, 1.0, 2.2)
+        }
+    }
+    // Near ear
+    p.save()
+    p.move_by(-5.0, -7.0)
+    p.turn(0.16 + flap)
+    p.fluff(-2.0, 10.0, 6.4, 13.0, 11, c.amp + 0.06, 0.08, c.ear)
+    if !p.ink {
+        p.curl(-3.0, 7.0, 2.4, 0.5, c.dark)
+        p.curl(-1.0, 14.0, 2.4, 2.0, c.dark)
+    }
+    p.restore()
+    p.restore()
+    p.restore()
+}
+
+fn bandana(mut p: Pen, k: u32, col: u32) {
+    p.begin()
+    p.m(-15.0, 13.0)
+    p.q(-4.0, 22.0, 6.0, 14.0)
+    p.l(4.0, 20.0)
+    p.q(1.0, 31.0, -3.0, 33.0)
+    p.q(-12.0, 27.0, -17.0, 18.0)
+    p.close()
+    p.fill(col, 1.0)
+    if p.ink { return }
+    // A gold paw, for solidarity
+    let g: u32 = if k == VIRGIL { 0xffc933 } else { 0xffe08a }
+    p.ell(-5.5, 25.0, 3.4, 2.7, 0.2, g)
+    p.ell(-10.0, 21.6, 1.5, 1.9, -0.3, g)
+    p.ell(-6.6, 19.8, 1.5, 1.9, 0.0, g)
+    p.ell(-3.0, 20.0, 1.5, 1.9, 0.2, g)
+    p.ell(0.2, 22.2, 1.5, 1.9, 0.5, g)
+}
+
+pub fn dog(mut p: Pen, k: u32, x: f32, y: f32, s: f32, face: f32, q: Pose) {
+    p.save()
+    p.move_by(x, y)
+    p.scale(face * s, s)
+    p.ink = true
+    dog_parts(mut p, k, q)
+    p.ink = false
+    dog_parts(mut p, k, q)
+    p.restore()
+}

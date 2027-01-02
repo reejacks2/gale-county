@@ -1,0 +1,702 @@
+/// Menus, the status bar, two very different sets of paws, and the story.
+namespace doodles
+
+@derive(Copy)
+pub struct Btn { pub id: u32, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+@derive(Copy)
+pub struct View { pub s: f32, pub vw: f32, pub vh: f32, pub ph: f32, pub deck: bool }
+
+pub const BAR: f32 = 66.0
+
+pub const B_ACT: u32 = 4
+pub const B_SWAP: u32 = 5
+pub const B_PAUSE: u32 = 6
+pub const B_MAP: u32 = 7
+pub const B_GO: u32 = 10
+pub const B_L1: u32 = 11
+pub const B_L2: u32 = 12
+pub const B_L3: u32 = 13
+pub const B_HOME: u32 = 16
+pub const B_MUTE: u32 = 19
+
+pub fn view(w: World) -> View {
+    if w.h > w.w * 1.05 && w.coarse {
+        let s = w.w / 400.0
+        let vh = w.h / s
+        return View { s: s, vw: 400.0, vh: vh, ph: vh * 0.56, deck: true }
+    }
+    let s = std.f32.min(w.h / 440.0, w.w / 520.0)
+    View { s: s, vw: w.w / s, vh: w.h / s, ph: w.h / s - BAR, deck: false }
+}
+/// Centre of the walking stick.
+pub fn stick(v: View) -> (f32, f32) {
+    if v.deck { (92.0, v.ph + BAR + (v.vh - v.ph - BAR) * 0.5) } else { (84.0, v.ph - 74.0) }
+}
+
+pub fn World.buttons(w: World) -> Vec<Btn> {
+    let b: Vec<Btn> = []
+    let v = view(w)
+    let vw = v.vw
+    let mid = vw * 0.5
+    match w.mode {
+        TITLE => {
+            let y: f32 = if v.deck { v.vh * 0.79 } else { v.vh - 104.0 }
+            b.push(Btn { id: B_GO, x: mid - 86.0, y: y, w: 172.0, h: 54.0 })
+            if w.open > 0 {
+                for i in 0u32..3 { b.push(Btn { id: B_L1 + i, x: mid - 82.0 + i.to_f32() * 57.0, y: y + (if v.deck { 68.0 } else { 60.0 }), w: 50.0, h: if v.deck { 46.0 } else { 36.0 } }) }
+            }
+            b.push(Btn { id: B_MUTE, x: vw - 58.0, y: v.vh - 52.0, w: 46.0, h: 42.0 })
+        }
+        INTRO => b.push(Btn { id: B_GO, x: vw - 88.0, y: 14.0, w: 74.0, h: 40.0 })
+        PLAY => {
+            b.push(Btn { id: B_PAUSE, x: vw - 48.0, y: 8.0, w: 40.0, h: 40.0 })
+            b.push(Btn { id: B_MAP, x: 8.0, y: 8.0, w: if w.map { 100.0 } else { 44.0 }, h: if w.map { 100.0 } else { 40.0 } })
+            if v.deck {
+                let t = v.ph + BAR
+                let d = v.vh - t
+                b.push(Btn { id: B_SWAP, x: vw - 190.0, y: t + d * 0.1, w: 178.0, h: 48.0 })
+                b.push(Btn { id: B_ACT, x: vw - 190.0, y: t + d * 0.1 + 62.0, w: 178.0, h: std.f32.min(112.0, d * 0.9 - 78.0) })
+            } else if w.coarse {
+                b.push(Btn { id: B_ACT, x: vw - 124.0, y: v.ph - 104.0, w: 110.0, h: 90.0 })
+                b.push(Btn { id: B_SWAP, x: vw - 124.0, y: v.ph - 164.0, w: 110.0, h: 46.0 })
+            }
+        }
+        PAUSE => {
+            b.push(Btn { id: B_GO, x: mid - 86.0, y: v.ph * 0.5 - 14.0, w: 172.0, h: 54.0 })
+            b.push(Btn { id: B_HOME, x: mid - 86.0, y: v.ph * 0.5 + 52.0, w: 118.0, h: 44.0 })
+            b.push(Btn { id: B_MUTE, x: mid + 40.0, y: v.ph * 0.5 + 52.0, w: 46.0, h: 44.0 })
+        }
+        WIN => {
+            if w.mt > 1.4 { b.push(Btn { id: B_GO, x: mid - 86.0, y: if v.deck { v.ph + 90.0 } else { v.ph - 66.0 }, w: 172.0, h: 54.0 }) }
+        }
+        NAP => b.push(Btn { id: B_GO, x: mid - 86.0, y: v.ph * 0.5 + 72.0, w: 172.0, h: 54.0 })
+        ENDING => {
+            if w.mt > 3.0 { b.push(Btn { id: B_GO, x: mid - 86.0, y: v.vh - 72.0, w: 172.0, h: 54.0 }) }
+        }
+        _ => {}
+    }
+    b
+}
+
+fn World.pressing(w: World, b: Btn, s: f32) -> bool {
+    for t in w.touches {
+        if t.role == 0 && inside(b, t.x / s, t.y / s, 6.0) { return true }
+    }
+    false
+}
+
+fn World.draw_buttons(w: World, mut p: Pen, label: str) {
+    let v = view(w)
+    for b in w.buttons() {
+        let cx = b.x + b.w * 0.5
+        let cy = b.y + b.h * 0.5
+        let down = w.pressing(b, v.s)
+        let push: f32 = if down { 4.0 } else { 0.0 }
+        let pad = b.id == B_ACT || b.id == B_SWAP
+        if pad && !v.deck { p.fade(0.8) }
+        match b.id {
+            B_ACT => {
+                let d = w.who == DORIS
+                key(mut p, b, 0xe8453a, 0x9c1f24, down)
+                if d {
+                    for i in 0..3 {
+                        p.begin()
+                        p.arc(cx - 20.0, cy - 12.0 + push, 12.0 + i.to_f32() * 11.0, 12.0 + i.to_f32() * 11.0, 0.0, -0.75, 0.75)
+                        p.stroke(0xffffff, 1.0, 5.5)
+                    }
+                } else {
+                    paw(mut p, cx, cy - 11.0 + push, 2.9, 0xffffff)
+                }
+                p.text(if d { "Bark" } else { "Attack" }, cx, cy + b.h * 0.34 + push, 25.0, 1.0, 0xffffff, 0, 0.0, b.w - 14.0)
+            }
+            B_SWAP => {
+                key(mut p, b, 0xfbe9c6, 0xcfa976, down)
+                p.text(if w.who == VIRGIL { "Be Doris" } else { "Be Virgil" }, cx, cy + 7.0 + push, 22.0, 1.0, 0x7a2018, 0, 0.0, b.w - 14.0)
+            }
+            B_PAUSE => {
+                p.rrect(b.x, b.y, b.w, b.h, 12.0, INK)
+                p.rrect(b.x + 2.5, b.y + 2.5, b.w - 5.0, b.h - 5.0, 10.0, 0xfbe9c6)
+                p.rect(cx - 8.0, cy - 8.0, 5.5, 16.0, 0x7a2018)
+                p.rect(cx + 2.5, cy - 8.0, 5.5, 16.0, 0x7a2018)
+            }
+            B_MAP => w.chart(mut p, b)
+            B_MUTE => {
+                p.rrect(b.x, b.y, b.w, b.h, 12.0, INK)
+                p.rrect(b.x + 2.5, b.y + 2.5, b.w - 5.0, b.h - 5.0, 10.0, 0xfbe9c6)
+                p.begin()
+                p.m(cx - 12.0, cy - 4.0)
+                p.l(cx - 6.0, cy - 4.0)
+                p.l(cx + 1.0, cy - 10.0)
+                p.l(cx + 1.0, cy + 10.0)
+                p.l(cx - 6.0, cy + 4.0)
+                p.l(cx - 12.0, cy + 4.0)
+                p.close()
+                p.fill(0x7a2018, 1.0)
+                if w.muted {
+                    p.seg(cx + 5.0, cy - 5.0, cx + 13.0, cy + 5.0, 2.8, 0xd92b32)
+                    p.seg(cx + 13.0, cy - 5.0, cx + 5.0, cy + 5.0, 2.8, 0xd92b32)
+                } else {
+                    for i in 1..3 {
+                        p.begin()
+                        p.arc(cx + 2.0, cy, i.to_f32() * 5.5, i.to_f32() * 5.5, 0.0, -0.9, 0.9)
+                        p.stroke(0x7a2018, 1.0, 2.6)
+                    }
+                }
+            }
+            B_L1 | B_L2 | B_L3 => {
+                let n = b.id - B_L1
+                let ok = n <= w.open
+                key(mut p, b, if ok { 0xfbe9c6 } else { 0xb9a48c }, if ok { 0xcfa976 } else { 0x8d7a66 }, down && ok)
+                p.text("${n + 1}", cx, cy + 7.0, 22.0, 1.0, if ok { 0x7a2018 } else { 0x7d6a58 }, 0, 0.0, 0.0)
+            }
+            B_HOME => {
+                key(mut p, b, 0xfbe9c6, 0xcfa976, down)
+                p.text("Home", cx, cy + 6.0 + push, 20.0, 1.0, 0x7a2018, 0, 0.0, b.w - 14.0)
+            }
+            _ => {
+                key(mut p, b, 0xffc933, 0xd08a12, down)
+                p.text(label, cx, cy + b.h * 0.13 + push, if b.h > 50.0 { 27.0 } else { 19.0 }, 1.0, 0x5a2a12, 0, 0.0, b.w - 20.0)
+            }
+        }
+        if pad { p.fade(1.0) }
+    }
+}
+
+/// The map Doris is making up as she goes.
+fn World.chart(w: World, mut p: Pen, b: Btn) {
+    p.rrect(b.x - 2.0, b.y - 2.0, b.w + 4.0, b.h + 4.0, 10.0, INK)
+    p.rrect(b.x, b.y, b.w, b.h, 8.0, 0xfbe9c6)
+    if !w.map {
+        p.text("Map", b.x + b.w * 0.5, b.y + 26.0, 16.0, 1.0, 0x7a2018, 0, 0.0, 0.0)
+        return
+    }
+    let q = (b.w - 8.0) / w.m.n.to_f32()
+    let ox = b.x + 4.0
+    let oy = b.y + 4.0
+    for y in 0i32..w.m.n {
+        for x in 0i32..w.m.n {
+            if !w.m.seen[w.m.ix(x, y)] { continue }
+            let c: u32 = match w.m.at(x, y) { FLOOR => 0xe0b67c, DOOR => 0x4f8fb0, LOCKED => 0xd92b32, CRACKED => 0xb5793c, _ => 0x5a3a2c }
+            p.rect(ox + x.to_f32() * q, oy + y.to_f32() * q, q + 0.3, q + 0.3, c)
+        }
+    }
+    for e in w.ents {
+        if !e.on || !(e.k == KEY || e.k == PLAYTOY || e.k == PRIZE) || !w.m.seen[w.m.ix(cell(e.x), cell(e.y))] { continue }
+        p.ell(ox + e.x * q, oy + e.y * q, 2.6, 2.6, 0.0, if e.k == PLAYTOY { 0x2f8f4e } else { 0xffe14d })
+    }
+    p.ell(ox + w.bx * q, oy + w.by * q, 2.3, 2.3, 0.0, 0xffffff)
+    p.save()
+    p.move_by(ox + w.x * q, oy + w.y * q)
+    p.turn(w.a)
+    p.begin()
+    p.m(6.0, 0.0)
+    p.l(-4.0, 4.0)
+    p.l(-4.0, -4.0)
+    p.close()
+    p.fill(0xd92b32, 1.0)
+    p.stroke(INK, 1.0, 1.2)
+    p.restore()
+}
+
+pub fn toy_word(k: u32) -> str { toy_name(k) }
+fn floor_name(k: u32) -> str { match k { 0 => "The Toy Warehouse", 1 => "The Acorn Bank", _ => "The Boardroom" } }
+fn boss_name(k: u32) -> str { match k { 0 => "The Foreman", 1 => "The Banker", _ => "The Acorn Baron" } }
+
+fn speech(k: u32) -> str {
+    match k {
+        1 => "Toys belong to EVERYONE!"
+        2 => "Naps are a RIGHT!"
+        3 => "Belly rubs for all!"
+        4 => "No dog eats alone!"
+        5 => "Share the stash!"
+        6 => "Hi! Have you read my pamphlet?"
+        7 => "Squirrels of the world, unite!"
+        8 => "Who BUILT this maze? YOU did!"
+        9 => "You deserve a longer lunch!"
+        10 => "One fetch, all fetch!"
+        11 => "Nobody needs that many acorns!"
+        12 => "We should form a committee!"
+        30 => "Ow! We need free vets!"
+        31 => "Meeting adjourned!"
+        32 => "Welcome, comrade! Snacks are free!"
+        33 => "He joined! Virgil, he JOINED!"
+        34 => "Dues are one acorn! Or zero!"
+        36 => "Throat's tired... one sec..."
+        37 => "Fixed that poster!"
+        38 => "Virgil has redecorated!"
+        39 => "Hi! I have SO many thoughts!"
+        40 => "Virgil will make our case!"
+        41 => "Sir! We have some demands!"
+        42 => "We own a key! All of us do!"
+        _ => "..."
+    }
+}
+fn notice(k: u32, touch: bool) -> str {
+    match k {
+        1 => "Find the gold key. Free the toys."
+        2 => "Got the key! Now find the red boss door."
+        3 => "Locked. You need the gold key."
+        4 => "The Foreman has resigned."
+        5 => "The Banker has closed his account."
+        6 => "The Baron is out of business."
+        7 => "One toy freed for everyone"
+        8 => "A secret stash. The people's stash, now."
+        9 => "The Foreman: BACK TO WORK!"
+        10 => "The Banker: You'll pay for this. With interest."
+        11 => "The Acorn Baron: It's mine! ALL of it!"
+        12 => "Shared steak"
+        _ => "Peanut butter. Voice restored."
+    }
+}
+
+fn plate(mut p: Pen, x: f32, y: f32, w: f32, h: f32, col: u32) {
+    p.rrect(x - 2.5, y - 2.5, w + 5.0, h + 5.0, 9.0, INK)
+    p.rrect(x, y, w, h, 7.0, col)
+}
+fn meter(mut p: Pen, x: f32, y: f32, w: f32, f: f32, col: u32, lit: u32) {
+    p.rrect(x - 2.0, y - 2.0, w + 4.0, 16.0, 7.0, INK)
+    p.rrect(x, y, w, 12.0, 5.0, 0x54332c)
+    if f > 0.03 {
+        p.rrect(x, y, w * f, 12.0, 5.0, col)
+        p.rrect(x + 2.0, y + 1.5, std.f32.max(1.0, w * f - 4.0), 3.0, 1.5, lit)
+    }
+}
+
+/// The status bar.
+fn World.bar(w: World, mut p: Pen, v: View) {
+    let y = v.ph
+    p.rect(0.0, y, v.vw, BAR, 0x9c1f24)
+    p.rect(0.0, y, v.vw, 4.0, INK)
+    p.rect(0.0, y + 4.0, v.vw, 3.0, 0xd8453f)
+    p.rect(0.0, y + BAR - 3.0, v.vw, 3.0, INK)
+    let c = v.vw * 0.5
+    let l = std.f32.max(10.0, c - 250.0)
+    let r = std.f32.min(v.vw - 10.0, c + 250.0)
+    let side = c - 42.0 - l
+    // Health and voice
+    p.text("Health", l, y + 23.0, 14.0, 0.0, 0xfbe9c6, 0, 0.0, 0.0)
+    meter(mut p, l + 50.0, y + 12.0, side - 62.0, w.health / 100.0, if w.health < 32.0 { 0xffb02e } else { 0x5cb85c }, if w.health < 32.0 { 0xffe08a } else { 0xa8e6a0 })
+    p.text("Voice", l, y + 49.0, 14.0, 0.0, 0xfbe9c6, 0, 0.0, 0.0)
+    meter(mut p, l + 50.0, y + 38.0, side - 62.0, w.breath / 100.0, 0x3fb4e8, 0xa8e2fa)
+    // The face that says it all
+    plate(mut p, c - 33.0, y + 9.0, 66.0, BAR - 17.0, if w.hurt > 0.3 { 0xf07a5a } else if w.who == VIRGIL { 0xf3c969 } else { 0x9fd3ec })
+    p.save()
+    p.begin()
+    p.box_path(c - 33.0, y + 9.0, 66.0, BAR - 17.0, 7.0)
+    p.clip()
+    let hs: f32 = if w.who == VIRGIL { 1.5 } else { 1.3 }
+    dog(mut p, w.who, c - 23.0 * hs + w.hurt * std.f32.sin(w.t * 60.0) * 3.0, y + 38.0 + 46.0 * hs, hs, 1.0, Pose { t: w.t, happy: w.who == DORIS && w.health > 32.0, sad: w.health <= 32.0, bark: if w.who == DORIS { w.act } else { 0.0 } })
+    p.restore()
+    // What you've won so far
+    let x = c + 46.0
+    let gap = (r - x) / 3.0
+    ball(mut p, x + gap * 0.5, y + 24.0, 9.0, 0.4, true)
+    p.text("${w.toys}/${w.toys_all}", x + gap * 0.5, y + 54.0, 16.0, 1.0, 0xffffff, INK, 4.0, gap - 4.0)
+    let fx = x + gap * 1.5
+    p.seg(fx - 6.0, y + 13.0, fx - 6.0, y + 36.0, 3.0, INK)
+    p.begin()
+    p.m(fx - 5.0, y + 13.0)
+    p.q(fx + 2.0, y + 9.0, fx + 11.0, y + 14.0)
+    p.l(fx + 11.0, y + 27.0)
+    p.q(fx + 2.0, y + 22.0, fx - 5.0, y + 26.0)
+    p.close()
+    p.fill(0xffc933, 1.0)
+    p.stroke(INK, 1.0, 2.4)
+    p.text("${w.union}/${w.union_all}", fx, y + 54.0, 16.0, 1.0, 0xffffff, INK, 4.0, gap - 4.0)
+    let kx = x + gap * 2.5
+    p.save()
+    p.move_by(kx - 16.0, y + 4.0)
+    p.scale(0.5, 0.5)
+    if !w.key { p.fade(0.28) }
+    prop(mut p, KEY, 0)
+    p.fade(1.0)
+    p.restore()
+    p.text(if w.key { "Yes" } else { "Key?" }, kx, y + 54.0, 16.0, 1.0, 0xffffff, INK, 4.0, gap - 4.0)
+}
+
+fn World.paws(w: World, mut p: Pen, v: View) {
+    let c = v.vw * 0.5
+    let sway = std.f32.sin(w.step) * 9.0
+    let bob = std.f32.abs(std.f32.cos(w.step)) * 6.0
+    let k = std.f32.min(1.3, std.f32.max(0.8, v.ph / 340.0))
+    let hide = std.f32.sin(std.f32.min(1.0, w.swapt) * std.f32.PI) * 190.0
+    p.save()
+    p.move_by(c + sway, v.ph + bob + hide)
+    p.scale(k, k)
+    // While swapping, the old paws go down and the new ones come up
+    let who = if w.swapt > 0.5 { 1 - w.who } else { w.who }
+    for pass in 0..2 {
+        p.ink = pass == 0
+        p.lw = 7.0
+        if who == DORIS {
+            let up = -std.f32.sin(w.act * 3.1) * 20.0
+            p.fluff(-108.0, 8.0 - up * 0.5, 30.0, 54.0, 12, 0.14, 0.35 + w.act * 0.3, 0xd79a56)
+            p.fluff(108.0, 8.0 - up * 0.5, 30.0, 54.0, 12, 0.14, -0.35 - w.act * 0.3, 0xd79a56)
+            p.fluff(0.0, 22.0, 104.0, 50.0, 20, 0.12, 0.0, 0xeec88f)
+            p.fluff(0.0, 0.0 + up * 0.5, 60.0, 44.0, 15, 0.12, 0.0, 0xfbe6c0)
+            p.fluff(0.0, -34.0 + up, 40.0, 30.0, 13, 0.1, 0.0, 0xfff0d2)
+            p.ell(0.0, -56.0 + up, 20.0, 14.0, 0.0, 0x2a1a18)
+            if !p.ink {
+                p.ell(-5.0, -61.0 + up, 8.0, 3.6, -0.2, 0x8d7770)
+                p.curl(-30.0, -4.0, 8.0, 0.4, 0xc2935a)
+                p.curl(34.0, 4.0, 8.0, 1.4, 0xc2935a)
+                p.curl(-62.0, 2.0, 7.0, 2.0, 0xc2935a)
+                p.curl(66.0, -2.0, 7.0, 0.2, 0xc2935a)
+            }
+        } else {
+            let f = 1.0 - w.act
+            let hit = if w.act > 0.0 { std.f32.sin(std.f32.min(1.0, f * 1.15) * std.f32.PI) } else { 0.0 }
+            for s in 0..2 {
+                let m: f32 = if s == 0 { -1.0 } else { 1.0 }
+                let x = m * (104.0 - hit * 62.0)
+                let y = -8.0 - hit * 104.0 + m * std.f32.sin(w.step) * 5.0
+                p.begin()
+                p.m(m * 150.0, 80.0)
+                p.q(m * 138.0, y + 40.0, x, y + 8.0)
+                p.cord(0xdca865, 62.0)
+                p.fluff(x, y, 45.0, 36.0, 12, 0.1, 0.0, 0xe2b272)
+                if !p.ink {
+                    p.fluff(x - 6.0, y - 10.0, 30.0, 18.0, 11, 0.1, 0.0, 0xedc284)
+                    for t in 0..2 {
+                        let tx = x - 13.0 + t.to_f32() * 26.0
+                        p.begin()
+                        p.m(tx, y - 33.0)
+                        p.q(tx + 2.0, y - 20.0, tx, y - 10.0)
+                        p.stroke(0x8a5a2c, 1.0, 4.5)
+                    }
+                    for t in 0..3 { p.ell(x - 25.0 + t.to_f32() * 25.0, y - 33.0, 5.5, 4.5, 0.0, 0x3a2418) }
+                    p.curl(x + 16.0, y + 12.0, 8.0, 0.5, 0xb57c40)
+                    p.curl(x - 20.0, y + 14.0, 8.0, 2.0, 0xb57c40)
+                }
+            }
+        }
+    }
+    p.ink = false
+    p.lw = 5.0
+    p.restore()
+    let hy = v.ph * 0.47
+    if who == DORIS && w.act > 0.0 {
+        let f = 1.0 - w.act
+        for i in 0..4 {
+            let r = 18.0 + f * 120.0 + i.to_f32() * 20.0
+            p.begin()
+            p.arc(c, v.ph - 64.0 * k - f * (v.ph * 0.5 - 64.0 * k), r, r * 0.62, 0.0, std.f32.PI + 0.5, std.f32.TAU - 0.5)
+            p.stroke(if i % 2 == 0 { 0xffffff } else { 0xffe08a }, w.act * 0.9, 7.0 - i.to_f32())
+        }
+        p.text("WOOF!", c + (if w.m.seed % 2 == 0 { 78.0 } else { -78.0 }), hy + 24.0 - f * 26.0, 32.0, 1.0, 0xffe14d, INK, 8.0, 0.0)
+    } else if who == VIRGIL && w.act > 0.2 && w.act < 0.75 {
+        for i in 0..8 {
+            let a = i.to_f32() * 0.785 + 0.3
+            p.seg(c + std.f32.cos(a) * 34.0, hy + 26.0 + std.f32.sin(a) * 26.0, c + std.f32.cos(a) * 74.0, hy + 26.0 + std.f32.sin(a) * 56.0, 7.0, INK)
+            p.seg(c + std.f32.cos(a) * 36.0, hy + 26.0 + std.f32.sin(a) * 28.0, c + std.f32.cos(a) * 72.0, hy + 26.0 + std.f32.sin(a) * 54.0, 3.6, 0xffe14d)
+        }
+    }
+    if w.act <= 0.0 { p.tint(c, hy, 2.6, 2.6, 0xffffff, 0.75) }
+}
+
+fn World.words(w: World, mut p: Pen, v: View) {
+    let c = v.vw * 0.5
+    if w.fight {
+        let hp: f32 = 0.0
+        for e in w.ents {
+            if e.k == BOSS && e.on { hp = e.hp }
+        }
+        let x0: f32 = if v.deck { 118.0 } else { c - 110.0 }
+        let bw: f32 = if v.deck { v.vw - 176.0 } else { 220.0 }
+        p.text(boss_name(w.level), x0 + bw * 0.5, 24.0, 19.0, 1.0, 0xffffff, INK, 5.0, bw)
+        meter(mut p, x0, 32.0, bw, hp / boss_hp(w.level), 0xff5a3c, 0xffb09a)
+    }
+    if w.notet > 0.0 {
+        let s = notice(w.note, w.coarse)
+        let wd = std.f32.min(v.vw - 20.0, s.len().to_f32() * 8.2 + 30.0)
+        let y: f32 = if v.deck { 118.0 } else if w.fight { 58.0 } else { 14.0 }
+        plate(mut p, c - wd * 0.5, y, wd, 30.0, 0xfbe9c6)
+        p.text(s, c, y + 21.0, 17.0, 1.0, 0x7a2018, 0, 0.0, wd - 18.0)
+    }
+    if w.sayt > 0.0 {
+        let s = speech(w.say)
+        let y: f32 = if v.deck { 162.0 } else if w.fight { 100.0 } else { 56.0 }
+        let wd = std.f32.min(v.vw - 20.0, s.len().to_f32() * 8.4 + 66.0)
+        let x = c - wd * 0.5
+        plate(mut p, x, y, wd, 34.0, 0xffffff)
+        p.save()
+        p.begin()
+        p.box_path(x + 4.0, y - 8.0, 38.0, 40.0, 8.0)
+        p.clip()
+        dog(mut p, DORIS, x + 4.0, y + 56.0, 0.86, 1.0, Pose { t: w.t, happy: true })
+        p.restore()
+        p.text(s, x + 46.0, y + 23.0, 17.5, 0.0, 0x3a1f14, 0, 0.0, wd - 56.0)
+    }
+}
+
+fn World.deck(w: World, mut p: Pen, v: View) {
+    let t = v.ph + BAR
+    p.rect(0.0, t, v.vw, v.vh - t + 2.0, 0x3a1716)
+    for i in 0i32..8 { paw(mut p, 30.0 + i.to_f32() * 50.0, t + 30.0 + hash(i) * (v.vh - t - 50.0), 2.4, 0x481e1c) }
+}
+fn World.stick_art(w: World, mut p: Pen, v: View) {
+    let (sx, sy) = stick(v)
+    let dx: f32 = 0.0
+    let dy: f32 = 0.0
+    for t in w.touches {
+        if t.role == 1 {
+            if !v.deck {
+                sx = t.sx / v.s
+                sy = t.sy / v.s
+            }
+            dx = t.x / v.s - sx
+            dy = t.y / v.s - sy
+            let d = std.f32.hypot(dx, dy)
+            if d > 44.0 {
+                dx *= 44.0 / d
+                dy *= 44.0 / d
+            }
+        }
+    }
+    if !v.deck { p.fade(0.75) }
+    p.ell(sx, sy, 72.0, 72.0, 0.0, INK)
+    p.ell(sx, sy, 69.0, 69.0, 0.0, 0x6b2a26)
+    for i in 0..4 {
+        let a = i.to_f32() * std.f32.HALF_PI
+        let c = std.f32.cos(a)
+        let s = std.f32.sin(a)
+        p.begin()
+        p.m(sx + c * 62.0, sy + s * 62.0)
+        p.l(sx + c * 51.0 - s * 9.0, sy + s * 51.0 + c * 9.0)
+        p.l(sx + c * 51.0 + s * 9.0, sy + s * 51.0 - c * 9.0)
+        p.close()
+        p.fill(0xd98a72, 1.0)
+    }
+    p.ell(sx + dx, sy + dy + 4.0, 38.0, 38.0, 0.0, INK)
+    p.ell(sx + dx, sy + dy, 36.0, 36.0, 0.0, 0xfbe9c6)
+    paw(mut p, sx + dx, sy + dy + 2.0, 2.5, 0xd92b32)
+    p.fade(1.0)
+}
+
+// The story
+
+fn sunburst(mut p: Pen, v: View, cx: f32, cy: f32, t: f32, a: u32, b: u32) {
+    p.rect(0.0, 0.0, v.vw, v.vh, a)
+    for i in 0..14 {
+        let g = i.to_f32() * std.f32.TAU / 14.0 + t * 0.05
+        p.begin()
+        p.m(cx, cy)
+        p.l(cx + std.f32.cos(g) * 1500.0, cy + std.f32.sin(g) * 1500.0)
+        p.l(cx + std.f32.cos(g + 0.224) * 1500.0, cy + std.f32.sin(g + 0.224) * 1500.0)
+        p.close()
+        p.fill(b, 1.0)
+    }
+}
+
+fn banner(mut p: Pen, x: f32, y: f32, s: f32, t: f32) {
+    p.save()
+    p.move_by(x, y)
+    p.scale(s, s)
+    for k in 0..2 {
+        p.begin()
+        p.m(0.0, 0.0)
+        p.l(0.0, -190.0)
+        p.stroke(if k == 0 { INK } else { 0xb9783f }, 1.0, if k == 0 { 11.0 } else { 6.0 })
+    }
+    let a = std.f32.sin(t * 2.2) * 7.0
+    p.begin()
+    p.m(3.0, -188.0)
+    p.c(40.0, -204.0 + a, 74.0, -170.0 - a, 122.0, -186.0 + a)
+    p.l(118.0, -112.0 + a)
+    p.c(74.0, -98.0 - a, 40.0, -130.0 + a, 3.0, -114.0)
+    p.close()
+    p.fill(0xd92b32, 1.0)
+    p.stroke(INK, 1.0, 5.0)
+    paw(mut p, 58.0, -148.0, 4.2, 0xffc933)
+    p.restore()
+}
+
+fn World.title(w: World, mut p: Pen) {
+    let v = view(w)
+    let t = w.t
+    let c = v.vw * 0.5
+    let gy = if v.deck { v.vh * 0.72 } else { v.vh - 150.0 }
+    sunburst(mut p, v, c, gy - 120.0, t, 0xfbe9c6, 0xf3cf9a)
+    let big: f32 = if v.deck { 1.0 } else { 0.92 }
+    banner(mut p, c - (if v.deck { 24.0 } else { 40.0 }), gy - 10.0, if v.deck { 1.35 } else { 0.9 }, t)
+    // The crowd
+    let n = (v.vw / 62.0).to_i32() + 2
+    for r in 0i32..2 {
+        for i in 0i32..n {
+            let x = i.to_f32() * 62.0 - (if r == 0 { 0.0 } else { 31.0 })
+            if r == 0 && std.f32.abs(x - c) < 168.0 { continue }
+            let up = std.f32.abs(std.f32.sin(t * 3.0 + hash(i + r * 20) * 6.0)) * 9.0
+            staff(mut p, x, gy + 12.0 + r.to_f32() * 66.0 - up, 1.3 + r.to_f32() * 0.25, Look { kind: (i + r).to_u32() % 3, frame: 4 })
+        }
+    }
+    // A soapbox, naturally
+    let bx = c - 158.0
+    plate(mut p, bx, gy - 20.0, 316.0, 52.0, 0xb9783f)
+    p.rect(bx + 8.0, gy - 2.0, 300.0, 3.0, 0x8a5228)
+    p.text("SOAP", c, gy + 23.0, 24.0, 1.0, 0x6b3a1a, 0, 0.0, 0.0)
+    dog(mut p, VIRGIL, c - 74.0, gy - 20.0, 2.15 * big, 1.0, Pose { t: t })
+    let hop = std.f32.max(0.0, std.f32.sin(t * 5.0)) * 12.0
+    dog(mut p, DORIS, c + 90.0, gy - 20.0 - hop, 1.3 * big, -1.0, Pose { t: t, happy: true, bark: std.f32.max(0.0, std.f32.sin(t * 7.0)) * 0.6 })
+    if v.deck { p.rect(0.0, gy + 84.0, v.vw, v.vh, 0x9c1f24) } else { p.rect(0.0, gy + 84.0, v.vw, v.vh, 0x9c1f24) }
+    let k = (t / 2.8).to_u32() % 5
+    let line: str = match k { 0 => "Hi comrade! I'm Doris!", 1 => "That's Virgil!", 2 => "He read the WHOLE book!", 3 => "I read the cover!", _ => "" }
+    if k < 4 { bubble(mut p, line, c + 74.0, gy - 112.0 * big - hop, 0.0, v.vw) } else { bubble(mut p, "...", c - 20.0, gy - 168.0 * big, 0.0, v.vw) }
+    let ty = if v.deck { v.vh * 0.115 } else { 60.0 }
+    p.text("Virgil & Doris", c + 3.0, ty + 5.0, 58.0, 1.0, INK, INK, 14.0, v.vw - 34.0)
+    p.text("Virgil & Doris", c, ty, 58.0, 1.0, 0xe8453a, INK, 10.0, v.vw - 34.0)
+    p.text("Seize the Means of Fetch", c, ty + 37.0, 27.0, 1.0, 0xffffff, INK, 8.0, v.vw - 50.0)
+    w.draw_buttons(mut p, "Join in")
+}
+
+pub const INTRO_LEN: f32 = 16.4
+
+fn World.intro(w: World, mut p: Pen) {
+    let v = view(w)
+    let fy = if v.deck { v.vh * 0.56 } else { v.vh * 0.52 }
+    let c = v.vw * 0.5
+    let m = w.mt
+    room(mut p, v, fy, w.t)
+    let by = fy + 52.0
+    big_bed(mut p, c, by, false)
+    let up = m > 11.4
+    let out = ease(14.4, 16.2, m) * (v.vw + 120.0)
+    let awake = m > 7.0
+    let run: f32 = if m > 14.4 { 1.0 } else { 0.0 }
+    let vx = c - 26.0 + out
+    let dx = c - 72.0 + ease(7.0, 7.4, m) * 8.0 + out
+    dog(mut p, VIRGIL, vx, by + 2.0, 1.75, 1.0, Pose { t: w.t, lie: !up, sleep: !awake, ph: m * 14.0, sp: run })
+    let hop: f32 = if awake && m < 14.4 { std.f32.abs(std.f32.sin(m * 9.0)) * 13.0 } else { 0.0 }
+    dog(mut p, DORIS, dx, by + 6.0 - hop, 1.05, 1.0, Pose { t: w.t, lie: !awake, sleep: !awake, happy: awake, ph: m * 16.0, sp: run, air: hop > 5.0 })
+    big_bed(mut p, c, by, true)
+    for i in 0u32..3 {
+        let f = i.to_f32()
+        let home = c - 8.0 + f * 52.0
+        let arrive = ease(3.4 + f * 0.25, 4.9 + f * 0.25, m)
+        let leave = ease(5.5 + f * 0.2, 6.9 + f * 0.2, m)
+        let sx = v.vw + 60.0 + (home + 26.0 - v.vw - 60.0) * arrive + (v.vw + 90.0 - home - 26.0) * leave
+        if leave <= 0.0 { toy(mut p, i, home, by + 14.0, if i == 2 { 1.1 } else { 1.0 }, 0.0) }
+        if m > 3.4 && leave < 1.0 {
+            let moving = (arrive > 0.02 && arrive < 0.98) || leave > 0.02
+            staff(mut p, sx, by + 32.0 - (if moving { std.f32.abs(std.f32.sin(m * 13.0)) * 5.0 } else { 0.0 }), 1.15, Look { kind: if i == 2 { 5 } else { i * 2 }, frame: if leave > 0.0 { 2 } else { (m * 8.0).to_u32() % 2 } })
+            if leave > 0.0 { toy(mut p, i, sx, by - 34.0, if i == 2 { 1.1 } else { 1.0 }, std.f32.sin(m * 12.0) * 0.12) }
+        }
+    }
+    let cy = std.f32.min(v.vh - 84.0, fy + 128.0)
+    let say = by - 74.0 - hop
+    if m < 3.4 {
+        caption(mut p, v, "Virgil and Doris shared everything.", "The bed. The biscuits. The toys.", cy)
+    } else if m < 7.0 {
+        caption(mut p, v, "Then Acorn Corp came by", "and privatized the toys.", cy)
+    } else if m < 11.4 {
+        caption(mut p, v, "Doris had recently read a pamphlet.", "", cy)
+        bubble(mut p, if m < 8.5 { "Virgil! It's CAPITALISM!" } else if m < 10.0 { "We have to overthrow it!" } else { "I've made a list! It's snacks!" }, dx + 24.0, say, 0.0, v.vw)
+    } else {
+        caption(mut p, v, "Virgil said nothing.", "Virgil stood up.", cy)
+        if m > 12.0 && m < 12.9 { bubble(mut p, "...", vx + 46.0, by - 112.0, 0.0, v.vw) }
+        if m > 13.0 && m < 14.4 { bubble(mut p, "Solidarity! Let's GO!", dx + 24.0, say, 0.0, v.vw) }
+    }
+    w.draw_buttons(mut p, "Skip")
+}
+
+fn World.ending(w: World, mut p: Pen) {
+    let v = view(w)
+    let fy = if v.deck { v.vh * 0.5 } else { v.vh * 0.42 }
+    let c = v.vw * 0.5
+    room(mut p, v, fy, w.t)
+    let by = fy + 52.0
+    banner(mut p, c + 60.0, fy - 6.0, 0.62, w.t)
+    big_bed(mut p, c, by, false)
+    dog(mut p, VIRGIL, c - 30.0, by + 2.0, 1.75, 1.0, Pose { t: w.t, lie: true })
+    dog(mut p, DORIS, c - 76.0, by + 6.0, 1.05, 1.0, Pose { t: w.t, lie: true, happy: true })
+    toy(mut p, 2, c + 74.0, by + 2.0, 1.15, 0.0)
+    big_bed(mut p, c, by, true)
+    // Everyone's invited
+    let xs: [f32; 4] = [-170.0, 168.0, -128.0, 126.0]
+    for i in 0..4 { staff(mut p, c + xs[i], by + 20.0 + (i / 2).to_f32() * 12.0 - std.f32.abs(std.f32.sin(w.t * 3.0 + i.to_f32())) * 7.0, 1.1, Look { kind: if i == 3 { 5 } else { i.to_u32() }, frame: 4 }) }
+    toy(mut p, 0, c - 20.0, by + 26.0, 1.0, 0.0)
+    toy(mut p, 1, c + 24.0, by + 27.0, 1.0, 0.0)
+    let s: str = if w.mt < 4.0 { "We did it, comrades!" } else if w.mt < 8.0 { "Item one: who wants a belly rub?" } else { "Item two: also belly rubs!" }
+    bubble(mut p, s, c - 56.0, by - 62.0, 0.0, v.vw)
+    p.text("Toys for all!", c, if v.deck { 62.0 } else { 44.0 }, 42.0, 1.0, 0xe8453a, INK, 9.0, v.vw - 30.0)
+    caption(mut p, v, "Doris called a meeting. It ran three hours.", "Virgil seconded the motion to nap.", std.f32.min(v.vh - 148.0, fy + 122.0))
+    w.draw_buttons(mut p, "Home")
+}
+
+fn World.card(w: World, mut p: Pen) {
+    let v = view(w)
+    let c = v.vw * 0.5
+    let y = v.vh * 0.3
+    sunburst(mut p, v, c, y + 130.0, w.t, match w.level { 0 => 0x7a3626, 1 => 0x1d4a3a, _ => 0x3c1f4e }, match w.level { 0 => 0x8c4330, 1 => 0x265c48, _ => 0x4c2a62 })
+    p.text("Floor ${w.level + 1}", c, y - 46.0, 26.0, 1.0, 0xfbe9c6, INK, 7.0, 0.0)
+    p.text(floor_name(w.level), c, y, 44.0, 1.0, 0xffc933, INK, 10.0, v.vw - 30.0)
+    p.text("${boss_name(w.level)} has locked up ${toy_name(w.level)}", c, y + 32.0, 20.0, 1.0, 0xffffff, INK, 6.0, v.vw - 30.0)
+    staff(mut p, c, y + 212.0, 2.5, Look { kind: 3 + w.level, frame: if w.mt % 0.9 < 0.45 { 2 } else { 0 } })
+    if !w.coarse {
+        let q = std.f32.min(v.vh - 34.0, y + 244.0)
+        p.text("W A S D to run, mouse or left and right arrows to look", c, q, 18.0, 1.0, 0xffffff, INK, 5.0, v.vw - 30.0)
+        p.text("Click or Space to bark or attack, C to swap dogs, M for the map", c, q + 23.0, 18.0, 1.0, 0xffffff, INK, 5.0, v.vw - 30.0)
+    } else if v.deck {
+        p.text("Left thumb: stick to run and turn", c, y + 262.0, 20.0, 1.0, 0xffffff, INK, 5.0, v.vw - 30.0)
+        p.text("Drag the picture to look around", c, y + 290.0, 20.0, 1.0, 0xffffff, INK, 5.0, v.vw - 30.0)
+    }
+}
+
+/// Draws the whole frame. The 3D picture goes wherever `window` says.
+pub fn World.draw(w: World, mut p: Pen) {
+    let v = view(w)
+    p.save()
+    p.scale(v.s, v.s)
+    match w.mode {
+        TITLE => w.title(mut p)
+        INTRO => w.intro(mut p)
+        ENDING => w.ending(mut p)
+        CARD => w.card(mut p)
+        _ => {
+            let c = v.vw * 0.5
+            let m = v.ph * 0.5
+            p.window(0.0, 0.0, v.vw, v.ph)
+            p.save()
+            p.begin()
+            p.box_path(0.0, 0.0, v.vw, v.ph, 0.0)
+            p.clip()
+            if w.mode == PLAY || w.mode == PAUSE { w.paws(mut p, v) }
+            if w.hurt > 0.0 {
+                p.begin()
+                p.box_path(0.0, 0.0, v.vw, v.ph, 0.0)
+                p.fill(0xd92b32, w.hurt * 0.38)
+            }
+            if w.mode == PLAY { w.words(mut p, v) }
+            p.restore()
+            w.bar(mut p, v)
+            if v.deck { w.deck(mut p, v) }
+            if w.mode == PLAY {
+                if w.coarse { w.stick_art(mut p, v) }
+            } else if w.mode == PAUSE {
+                veil(mut p, View { vh: v.ph, ..v }, 0.5)
+                p.text("Meeting paused", c, m - 42.0, 40.0, 1.0, 0xfbe9c6, INK, 10.0, v.vw - 30.0)
+            } else if w.mode == NAP {
+                veil(mut p, View { vh: v.ph, ..v }, 0.6)
+                p.text("Nap strike!", c, m - 84.0, 46.0, 1.0, 0xfbe9c6, INK, 10.0, v.vw - 30.0)
+                dog(mut p, VIRGIL, c - 52.0, m + 38.0, 1.6, 1.0, Pose { t: w.t, lie: true, sleep: true })
+                dog(mut p, DORIS, c + 66.0, m + 40.0, 1.0, -1.0, Pose { t: w.t, lie: true, sleep: true })
+                bubble(mut p, "zzz... fair share... zzz...", c + 50.0, m - 20.0, 0.0, v.vw)
+            } else if w.mode == WIN {
+                let k = ease(0.0, 0.5, w.mt)
+                veil(mut p, View { vh: v.ph, ..v }, 0.5 * k)
+                p.save()
+                p.move_by(c, m + (if v.deck { 10.0 } else { -26.0 }))
+                p.scale(k, k)
+                p.glow(0.0, -50.0, 190.0, 0xffe9a0, 0.9)
+                toy(mut p, w.level, if w.level == 2 { -12.0 } else { 0.0 }, 6.0, 2.5, std.f32.sin(w.t * 3.0) * 0.08)
+                p.text("${toy_name(w.level)} is free!", 0.0, -128.0, 38.0, 1.0, 0xffc933, INK, 9.0, v.vw - 30.0)
+                p.text("Toys shared: ${w.toys} of ${w.toys_all}", 0.0, 44.0, 20.0, 1.0, 0xffffff, INK, 6.0, v.vw - 30.0)
+                p.text("Squirrels unionized: ${w.union} of ${w.union_all}", 0.0, 70.0, 20.0, 1.0, 0xffffff, INK, 6.0, v.vw - 30.0)
+                p.text("Posters corrected: ${w.posters}", 0.0, 96.0, 20.0, 1.0, 0xffffff, INK, 6.0, v.vw - 30.0)
+                p.restore()
+            }
+            w.draw_buttons(mut p, match w.mode { PAUSE => "Back to it", NAP => "Try again", _ => if w.level == 2 { "Go home" } else { "Next floor" } })
+        }
+    }
+    p.restore()
+}

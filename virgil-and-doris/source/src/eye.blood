@@ -1,0 +1,262 @@
+/// The 3D view: walls by ray casting, floors by row, everyone else as standing pictures.
+namespace doodles
+
+/// One picture holds 256, 128, 64 and 32 pixel versions of itself.
+pub const STRIDE: u64 = 87040
+
+@derive(Copy)
+struct Spr { d: f32, sx: f32, tex: u64, size: f32, foot: f32, flip: bool, bright: bool, solid: u32 }
+
+fn mip_off(l: u32) -> u64 { match l { 0 => 0, 1 => 65536, 2 => 81920, _ => 86016 } }
+fn mip_for(r: f32) -> u32 { if r < 1.4 { 0 } else if r < 2.8 { 1 } else if r < 5.6 { 2 } else { 3 } }
+
+@overflow(wrap)
+fn mix(c: u32, fog: u32, k: u32) -> u32 {
+    let j = 256 - k
+    let a = ((c & 0xff00ff) * k + (fog & 0xff00ff) * j) >> 8 & 0xff00ff
+    let b = ((c & 0xff00) * k + (fog & 0xff00) * j) >> 8 & 0xff00
+    a | b | 0xff000000
+}
+
+/// Halves each picture three times, ignoring see-through pixels.
+pub fn shrink(mut tex: [u32]) {
+    for t in 0..T_COUNT.to_u64() {
+        for l in 1u32..4 {
+            let s: u64 = match l { 1 => 128, 2 => 64, _ => 32 }
+            let from = t * STRIDE + mip_off(l - 1)
+            let to = t * STRIDE + mip_off(l)
+            for y in 0..s {
+                for x in 0..s {
+                    let r: u32 = 0
+                    let g: u32 = 0
+                    let b: u32 = 0
+                    let n: u32 = 0
+                    let al: u32 = 0
+                    for q in 0u64..4 {
+                        let c = tex[from + (y * 2 + q / 2) * s * 2 + x * 2 + q % 2]
+                        al += c >> 24
+                        if c >> 24 > 8 {
+                            r += c & 255
+                            g += c >> 8 & 255
+                            b += c >> 16 & 255
+                            n += 1
+                        }
+                    }
+                    tex[to + y * s + x] = if n == 0 { 0 } else { (al / 4) << 24 | (b / n) << 16 | (g / n) << 8 | r / n }
+                }
+            }
+        }
+    }
+}
+
+fn sprite_of(w: World, e: Ent) -> (u32, f32, f32, bool) {
+    // picture, size, height off the floor, glows
+    match e.k {
+        WORKER | GUARD | MANAGER | BOSS => {
+            let kind: u32 = if e.k == BOSS { 3 + w.level } else { e.k - 1 }
+            let f: u32 = match e.st { WIND => 2, OUCH => 3, UNION => 4, ASLEEP => 0, RUSH => if (e.t * 12.0).to_u32() % 2 == 0 { 2 } else { 1 }, _ => (e.t * 6.0).to_u32() % 2 }
+            let hop: f32 = if e.st == UNION { std.f32.abs(std.f32.sin(e.t * 5.0)) * 0.07 } else { 0.0 }
+            (T_STAFF + kind * 5 + f, if e.k == BOSS { 1.0 } else { 0.7 }, hop, false)
+        }
+        BISCUIT => (T_PROP, 0.3, 0.04, false)
+        STEAK => (T_PROP + 1, 0.36, 0.02, false)
+        PEANUT => (T_PROP + 2, 0.34, 0.0, false)
+        KEY => (T_PROP + 3, 0.5, 0.14 + std.f32.sin(w.t * 3.0) * 0.04, true)
+        PLAYTOY => (T_PROP + 4 + e.v, 0.4, 0.05 + std.f32.sin(w.t * 3.0 + e.x) * 0.03, true)
+        CAGE => (T_PROP + 8 + e.v, 0.8, 0.0, false)
+        PRIZE => (T_PROP + 11 + e.v, 0.8, 0.05 + std.f32.abs(std.f32.sin(w.t * 4.0)) * 0.06, true)
+        PLANT => (T_PROP + 14, 0.66, 0.0, false)
+        LAMP => (T_PROP + 15, 0.5, 0.52, true)
+        PILE => (T_PROP + 16, 0.5, 0.0, false)
+        NUT => (T_PROP + 17, 0.16, e.z - 0.08, false)
+        COIN => (T_PROP + 18, 0.18, e.z - 0.08, true)
+        PUFF => (T_PROP + 19, 0.34 * (1.0 - e.t * 0.9), e.z - 0.1, false)
+        _ => (T_PROP + 20, 0.15 * (1.0 - e.t), e.z, true)
+    }
+}
+
+pub fn World.render(w: World, tex: [u32], mut out: [u32], wide: u32, high: u32) {
+    let ww = wide.to_u64()
+    let hh = high.to_u64()
+    if ww == 0 || hh == 0 || out.len() < ww * hh || tex.len() < STRIDE * T_COUNT.to_u64() { return }
+    let fw = wide.to_f32()
+    let fh = high.to_f32()
+    let f = std.f32.max(fw, fh) * 0.62
+    let doris: f32 = if w.who == DORIS { 1.0 } else { 0.0 }
+    let mixed = if w.swapt > 0.5 { 1.0 - doris } else { doris }
+    let eye = 0.52 - mixed * 0.15 + std.f32.sin(w.step * 2.0) * (if w.calm { 0.0 } else { 0.013 })
+    let quake: f32 = if w.calm { 0.0 } else { std.f32.sin(w.t * 70.0) * w.shake * fh * 0.012 }
+    let hor = fh * 0.47 + quake
+    let c = std.f32.cos(w.a)
+    let s = std.f32.sin(w.a)
+    // Colours here run blue, green, red
+    let fog: u32 = match w.level { 0 => 0x120f1c, 1 => 0x1c2214, _ => 0x28101c }
+    let glow = 1.0 + w.flash * 0.35
+    let reach: f32 = match w.level { 0 => 0.042, 1 => 0.03, _ => 0.04 }
+    // Floor and ceiling
+    let tf = (T_FLOOR + w.level).to_u64() * STRIDE
+    let tc = (T_CEIL + w.level).to_u64() * STRIDE
+    for y in 0..hh {
+        let dy = y.to_f32() + 0.5 - hor
+        let up = dy < 0.0
+        let d = std.f32.min(40.0, (if up { 1.0 - eye } else { eye }) * f / std.f32.max(0.5, std.f32.abs(dy)))
+        let k = (std.f32.min(1.0, glow * 0.95 / (1.0 + d * d * reach)) * (if up { 196.0 } else { 256.0 })).to_u32()
+        let l = mip_for(256.0 * d / f)
+        let size: f32 = match l { 0 => 256.0, 1 => 128.0, 2 => 64.0, _ => 32.0 }
+        let mask = size.to_i32() - 1
+        let bits: i32 = 8 - l.to_i32()
+        let t0 = (if up { tc } else { tf }) + mip_off(l)
+        let left = (0.5 - fw * 0.5) / f
+        let u = (w.x + (c - s * left) * d) * size + size * 64.0
+        let v = (w.y + (s + c * left) * d) * size + size * 64.0
+        let du = -s * d / f * size
+        let dv = c * d / f * size
+        let row = y * ww
+        for x in 0..ww {
+            let i = ((v.to_i32() & mask) << bits | u.to_i32() & mask).to_u64()
+            out[row + x] = mix(tex[t0 + i], fog, k)
+            u += du
+            v += dv
+        }
+    }
+    // Walls
+    let depth: Vec<f32> = Vec.filled(ww, 99.0)
+    for x in 0..ww {
+        let cx = (x.to_f32() + 0.5 - fw * 0.5) / f
+        let rx = c - s * cx
+        let ry = s + c * cx
+        let mx = cell(w.x)
+        let my = cell(w.y)
+        let ax = std.f32.abs(1.0 / (if std.f32.abs(rx) < 0.00001 { 0.00001 } else { rx }))
+        let ay = std.f32.abs(1.0 / (if std.f32.abs(ry) < 0.00001 { 0.00001 } else { ry }))
+        let gx: i32 = if rx < 0.0 { -1 } else { 1 }
+        let gy: i32 = if ry < 0.0 { -1 } else { 1 }
+        let tx = (if rx < 0.0 { w.x - mx.to_f32() } else { mx.to_f32() + 1.0 - w.x }) * ax
+        let ty = (if ry < 0.0 { w.y - my.to_f32() } else { my.to_f32() + 1.0 - w.y }) * ay
+        let t: f32 = 30.0
+        let u: f32 = 0.0
+        let side = false
+        let pic: u32 = w.level * 5
+        for _n in 0..64 {
+            let enter: f32 = 0.0
+            if tx < ty {
+                enter = tx
+                tx += ax
+                mx += gx
+                side = false
+            } else {
+                enter = ty
+                ty += ay
+                my += gy
+                side = true
+            }
+            let v = w.m.at(mx, my)
+            if v == FLOOR { continue }
+            if v == DOOR || v == LOCKED {
+                let mid = enter + (if side { ay } else { ax }) * 0.5
+                let at = if side { w.x + rx * mid } else { w.y + ry * mid }
+                let lane = if side { mx } else { my }
+                let gone = w.m.open[w.m.ix(mx, my)]
+                let uu = at - lane.to_f32()
+                if uu < 0.0 || uu > 1.0 || uu < gone { continue }
+                t = mid
+                u = uu - gone
+                pic = if v == DOOR { T_DOOR } else { T_LOCK }
+                break
+            }
+            t = enter
+            let at = if side { w.x + rx * t } else { w.y + ry * t }
+            u = std.f32.fract(at)
+            // Keep writing the right way round
+            if side && gy > 0 || !side && gx < 0 { u = 1.0 - u }
+            let way = w.level * 5
+            pic = match v { POSTER => way + 1, SHELF => way + 2, RED => way + 3, CRACKED => way + 4, _ => way }
+            break
+        }
+        t = std.f32.max(t, 0.02)
+        depth[x] = t
+        let tall = f / t
+        let top = hor - (1.0 - eye) * tall
+        let l = mip_for(256.0 / tall)
+        let size: f32 = match l { 0 => 256.0, 1 => 128.0, 2 => 64.0, _ => 32.0 }
+        let bits: u32 = 8 - l
+        let last = size.to_i32() - 1
+        let col = std.num.min(last, (u * size).to_i32()).to_u64()
+        let base = pic.to_u64() * STRIDE + mip_off(l) + col
+        let k = (std.f32.min(1.0, glow / (1.0 + t * t * reach)) * (if side { 214.0 } else { 256.0 })).to_u32()
+        let y0 = std.f32.max(0.0, std.f32.ceil(top - 0.5)).to_i32()
+        let y1 = std.f32.min(fh, std.f32.ceil(top + tall - 0.5)).to_i32()
+        let dv = size / tall
+        let v = (y0.to_f32() + 0.5 - top) * dv
+        for y in y0..y1 {
+            let r = std.num.min(last, v.to_i32()).to_u64()
+            out[y.to_u64() * ww + x] = mix(tex[base + (r << bits.to_u64())], fog, k)
+            v += dv
+        }
+    }
+    // Everyone and everything else, far to near
+    let line: Vec<Spr> = []
+    for e in w.ents {
+        if !e.on { continue }
+        let dx = e.x - w.x
+        let dy = e.y - w.y
+        let d = dx * c + dy * s
+        if d < 0.18 || d > 22.0 { continue }
+        let (pic, size, z, bright) = sprite_of(w, e)
+        line.push(Spr { d: d, sx: fw * 0.5 + (dy * c - dx * s) / d * f, tex: pic.to_u64(), size: size * f / d, foot: hor + (eye - z) * f / d, flip: false, bright: bright, solid: 256 })
+    }
+    let bdx = w.bx - w.x
+    let bdy = w.by - w.y
+    let bd = bdx * c + bdy * s
+    if bd > 0.35 {
+        let o: u32 = 1 - w.who
+        let moving: u32 = if std.f32.sin(w.bph) > 0.0 { 1 } else { 2 }
+        let size: f32 = if o == VIRGIL { 0.72 } else { 0.46 }
+        let bsx = fw * 0.5 + (bdy * c - bdx * s) / bd * f
+        // A friend in the way turns see-through
+        let clear: u32 = if bd < 3.2 && std.f32.abs(bsx - fw * 0.5) < fw * 0.1 + size * f / bd * 0.4 { 90 } else { 256 }
+        line.push(Spr { d: bd, sx: bsx, tex: (T_DOGS + o * 3 + moving).to_u64(), size: size * f / bd, foot: hor + (eye - w.bhop * 0.16) * f / bd, flip: w.bface < 0.0, bright: false, solid: clear })
+    }
+    for i in 1..line.len() {
+        let j = i
+        while j > 0 && line[j - 1].d < line[j].d {
+            let a = line[j - 1]
+            line[j - 1] = line[j]
+            line[j] = a
+            j -= 1
+        }
+    }
+    for q in line {
+        let x0 = q.sx - q.size * 0.5
+        let y0 = q.foot - q.size
+        let l = mip_for(256.0 / q.size)
+        let size: f32 = match l { 0 => 256.0, 1 => 128.0, 2 => 64.0, _ => 32.0 }
+        let last = size.to_i32() - 1
+        let bits: u32 = 8 - l
+        let t0 = q.tex * STRIDE + mip_off(l)
+        let k: u32 = if q.bright { 256 } else { (std.f32.min(1.0, (glow + 0.1) / (1.0 + q.d * q.d * reach)) * 256.0).to_u32() }
+        let xa = std.f32.clamp(x0, 0.0, fw).to_i32()
+        let xb = std.f32.clamp(x0 + q.size, 0.0, fw).to_i32()
+        let ya = std.f32.clamp(y0, 0.0, fh).to_i32()
+        let yb = std.f32.clamp(y0 + q.size, 0.0, fh).to_i32()
+        let step = size / q.size
+        for x in xa..xb {
+            if depth[x.to_u64()] < q.d { continue }
+            let u = std.num.max(0, std.num.min(last, ((x.to_f32() + 0.5 - x0) * step).to_i32()))
+            if q.flip { u = last - u }
+            let v = (ya.to_f32() + 0.5 - y0) * step
+            for y in ya..yb {
+                let r = std.num.max(0, std.num.min(last, v.to_i32())).to_u64()
+                let px = tex[t0 + (r << bits.to_u64()) + u.to_u64()]
+                let a = (px >> 24) * q.solid >> 8
+                if a > 247 {
+                    out[y.to_u64() * ww + x.to_u64()] = mix(px, fog, k)
+                } else if a > 8 {
+                    let i = y.to_u64() * ww + x.to_u64()
+                    out[i] = mix(mix(px, fog, k), out[i], a)
+                }
+                v += step
+            }
+        }
+    }
+}

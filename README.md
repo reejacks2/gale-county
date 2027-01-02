@@ -17,6 +17,10 @@ It needs WebGL 2 and lowers its own detail when frames run slow. Progress is sav
 
 [`inferno/`](inferno/) is a separate game: Dante's *Inferno*, all 34 cantos. [Play it here](https://reejacks2.github.io/gale-county/inferno/).
 
+## Also in this repo: Virgil & Doris
+
+[`virgil-and-doris/`](virgil-and-doris/) is a first-person maze game about two goldendoodles who free the toys from Acorn Corp. [Play it here](https://reejacks2.github.io/gale-county/virgil-and-doris/).
+
 ## Controls
 
 | | Keyboard | Touch |

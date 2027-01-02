@@ -1,0 +1,299 @@
+/// Where the browser meets the game.
+namespace doodles
+
+pub struct App { pub w: World, pub p: Pen }
+
+@export("vd_open")
+pub fn open(coarse: u32, calm: u32, saved: u32, seed: u32) -> u64 {
+    let w = World.fresh(seed.to_u64() % 2147483646 + 1)
+    w.coarse = coarse == 1
+    w.calm = calm == 1
+    w.open = std.num.min(3, saved)
+    std.hot.box_new<App>(App { w: move w, p: Pen.fresh() })
+}
+
+fn World.start(mut w: World, level: u32) {
+    w.build(level)
+    w.go(CARD)
+}
+
+fn World.choose(mut w: World, id: u32) {
+    if id == B_MUTE {
+        w.muted = !w.muted
+        return
+    }
+    w.sfx.push(16 + 9900 + 1000000)
+    if id == B_MAP {
+        w.map = !w.map
+        return
+    }
+    if id == B_PAUSE {
+        w.go(PAUSE)
+        return
+    }
+    if id == B_HOME {
+        w.go(TITLE)
+        return
+    }
+    if id >= B_L1 && id <= B_L3 {
+        if id - B_L1 <= w.open { w.start(id - B_L1) }
+        return
+    }
+    match w.mode {
+        TITLE => if w.open == 0 { w.go(INTRO) } else { w.start(if w.open > 2 { 0 } else { w.open }) }
+        INTRO => w.start(0)
+        PAUSE => w.go(PLAY)
+        WIN => if w.level == 2 { w.go(ENDING) } else { w.start(w.level + 1) }
+        NAP => {
+            w.wake_up()
+            w.go(PLAY)
+        }
+        ENDING => w.go(TITLE)
+        _ => {}
+    }
+}
+
+/// A finger or the mouse: phase 0 down, 1 moved, 2 lifted. Each finger keeps the job it started with.
+@export("vd_touch")
+pub fn touch(h: u64, id: u32, x: f32, y: f32, phase: u32) {
+    let a: App = std.hot.box_take(h)
+    let keep: Vec<Touch> = []
+    let role: u32 = 0
+    let sx = x
+    let sy = y
+    for t in a.w.touches {
+        if t.id != id {
+            keep.push(t)
+        } else if phase != 0 {
+            role = t.role
+            sx = t.sx
+            sy = t.sy
+            if t.role == 2 { a.w.look += (x - t.x) / view(a.w).s * 0.0085 }
+        }
+    }
+    if phase == 0 {
+        let v = view(a.w)
+        let px = x / v.s
+        let py = y / v.s
+        let on = false
+        for b in a.w.buttons() {
+            if inside(b, px, py, 5.0) {
+                on = true
+                if b.id == B_ACT { a.w.latch |= K_ACT } else if b.id == B_SWAP { a.w.latch |= K_SWAP } else { a.w.tapped = b.id }
+            }
+        }
+        if !on && a.w.mode == PLAY {
+            if v.deck {
+                role = if py > v.ph + BAR { if px < 200.0 { 1 } else { 0 } } else { 2 }
+            } else if a.w.coarse {
+                role = if px < v.vw * 0.42 { 1 } else { 2 }
+            }
+        }
+    }
+    if phase < 2 { keep.push(Touch { id: id, x: x, y: y, sx: sx, sy: sy, role: role }) }
+    a.w.touches = move keep
+    std.hot.box_put(h, move a)
+}
+
+/// The mouse moved while captured.
+@export("vd_look")
+pub fn look(h: u64, d: f32) {
+    let a: App = std.hot.box_take(h)
+    if a.w.mode == PLAY { a.w.look += d }
+    std.hot.box_put(h, move a)
+}
+
+@export("vd_quiet")
+pub fn quiet(h: u64) {
+    let a: App = std.hot.box_take(h)
+    a.w.touches.clear()
+    if a.w.mode == PLAY { a.w.go(PAUSE) }
+    std.hot.box_put(h, move a)
+}
+
+@export("vd_coarse")
+pub fn set_coarse(h: u64, on: u32) {
+    let a: App = std.hot.box_take(h)
+    a.w.coarse = on == 1
+    std.hot.box_put(h, move a)
+}
+
+fn curve(x: f32) -> f32 {
+    let m = std.f32.clamp((std.f32.abs(x) - 0.14) / 0.8, 0.0, 1.0)
+    m * std.f32.signum(x)
+}
+
+@export("vd_tick")
+pub fn tick(h: u64, dt: f32, wide: f32, high: f32, keys: u32) -> u32 {
+    let a: App = std.hot.box_take(h)
+    a.w.w = std.f32.max(200.0, wide)
+    a.w.h = std.f32.max(200.0, high)
+    let ks = keys | a.w.latch
+    a.w.latch = 0
+    let v = view(a.w)
+    let fwd: f32 = 0.0
+    let side: f32 = 0.0
+    let turn: f32 = 0.0
+    if a.w.mode == PLAY {
+        let (ox, oy) = stick(v)
+        for t in a.w.touches {
+            if t.role == 1 {
+                let cx = if v.deck { ox } else { t.sx / v.s }
+                let cy = if v.deck { oy } else { t.sy / v.s }
+                fwd = -curve((t.y / v.s - cy) / 46.0)
+                turn = curve((t.x / v.s - cx) / 46.0) * 0.85
+            } else if t.role == 0 {
+                for b in a.w.buttons() {
+                    if b.id == B_ACT && inside(b, t.x / v.s, t.y / v.s, 6.0) { ks |= K_ACT }
+                }
+            }
+        }
+    }
+    a.w.keys = ks
+    if a.w.held(K_FWD) { fwd = 1.0 }
+    if a.w.held(K_BACK) { fwd = -0.8 }
+    if a.w.held(K_LEFT) { side -= 1.0 }
+    if a.w.held(K_RIGHT) { side += 1.0 }
+    if a.w.held(K_TL) { turn -= 1.0 }
+    if a.w.held(K_TR) { turn += 1.0 }
+    if a.w.tapped > 0 {
+        let id = a.w.tapped
+        a.w.tapped = 0
+        a.w.choose(id)
+    } else if a.w.press(K_PAUSE) && a.w.mode == PLAY {
+        a.w.choose(B_PAUSE)
+    } else if a.w.press(K_MAP) && a.w.mode == PLAY {
+        a.w.choose(B_MAP)
+    } else if a.w.press(K_GO) || a.w.press(K_PAUSE) && a.w.mode == PAUSE {
+        for b in a.w.buttons() {
+            if b.id == B_GO {
+                a.w.choose(B_GO)
+                break
+            }
+        }
+    }
+    let left = std.f32.min(dt, 0.1)
+    a.w.mt += left
+    a.w.t += left
+    if a.w.t > 3000.0 { a.w.t -= 3000.0 }
+    while left > 0.0001 {
+        let d = std.f32.min(left, 0.0167)
+        left -= d
+        if a.w.mode == PLAY { a.w.play(d, fwd, side, turn) }
+        a.w.was = a.w.keys
+    }
+    a.w.was = ks
+    if a.w.mode == INTRO && a.w.mt > INTRO_LEN { a.w.start(0) }
+    if a.w.mode == CARD && a.w.mt > 3.4 { a.w.go(PLAY) }
+    a.p.b.clear()
+    a.w.draw(mut a.p)
+    for id in a.w.sfx {
+        if !a.w.muted { a.p.sound(id) }
+    }
+    a.w.sfx.clear()
+    let song: u32 = if a.w.muted || a.w.mode == PAUSE { 0 } else if a.w.mode == PLAY && a.w.fight { 4 } else if a.w.mode == PLAY || a.w.mode == NAP || a.w.mode == CARD { match a.w.level { 0 => 1, 1 => 2, _ => 3 } } else { 5 }
+    a.p.music(song)
+    if a.w.save {
+        a.w.save = false
+        a.p.keep(a.w.open)
+    }
+    let n = a.p.b.len().to_u32()
+    std.hot.box_put(h, move a)
+    n
+}
+
+@export("vd_read")
+pub fn read(h: u64, mut out: [f32]) -> u32 {
+    let a: App = std.hot.box_take(h)
+    let n = std.num.min(out.len(), a.p.b.len())
+    for i in 0..n { out[i] = a.p.b[i] }
+    std.hot.box_put(h, move a)
+    n.to_u32()
+}
+
+// The 3D picture
+
+/// Height of the 3D picture in page pixels; 0 when the screen doesn't show it.
+@export("vd_pane")
+pub fn pane(h: u64) -> f32 {
+    let a: App = std.hot.box_take(h)
+    let v = view(a.w)
+    let r: f32 = if a.w.mode == PLAY || a.w.mode == WIN || a.w.mode == NAP || a.w.mode == PAUSE { v.ph * v.s } else { 0.0 }
+    std.hot.box_put(h, move a)
+    r
+}
+@export("vd_render")
+pub fn render(h: u64, tex: [u32], mut out: [u32], wide: u32, high: u32) {
+    let a: App = std.hot.box_take(h)
+    a.w.render(tex, mut out, wide, high)
+    std.hot.box_put(h, move a)
+}
+@export("vd_pictures")
+pub fn pictures() -> u32 { T_COUNT }
+@export("vd_stride")
+pub fn stride() -> u32 { STRIDE.to_u32() }
+@export("vd_picture")
+pub fn draw_picture(i: u32, mut out: [f32]) -> u32 {
+    let p = Pen.fresh()
+    picture(mut p, i)
+    let n = std.num.min(out.len(), p.b.len())
+    for j in 0..n { out[j] = p.b[j] }
+    n.to_u32()
+}
+@export("vd_shrink")
+pub fn shrink_all(mut tex: [u32]) { shrink(mut tex) }
+
+// For the play-testing robot
+
+@export("vd_peek")
+pub fn peek(h: u64, k: u32) -> f32 {
+    let a: App = std.hot.box_take(h)
+    let r: f32 = match k { 0 => a.w.mode.to_f32(), 1 => a.w.x, 2 => a.w.y, 3 => a.w.health, 4 => a.w.who.to_f32(), 5 => a.w.a, 6 => a.w.level.to_f32(), 7 => if a.w.fight { 1.0 } else { 0.0 }, 8 => if a.w.key { 1.0 } else { 0.0 }, 9 => a.w.toys.to_f32(), 10 => a.w.toys_all.to_f32(), 11 => a.w.union.to_f32(), 12 => a.w.union_all.to_f32(), 13 => a.w.m.n.to_f32(), 14 => a.w.posters.to_f32(), 15 => a.w.breath, 16 => a.w.tapped.to_f32(), _ => 0.0 }
+    std.hot.box_put(h, move a)
+    r
+}
+@export("vd_cell")
+pub fn cell_at(h: u64, x: i32, y: i32) -> u32 {
+    let a: App = std.hot.box_take(h)
+    let r = a.w.m.at(x, y).to_u32()
+    std.hot.box_put(h, move a)
+    r
+}
+/// The `i`th live thing of a kind; what: 0 x, 1 y, 2 state, 3 can be seen. -1 when there is none.
+@export("vd_thing")
+pub fn thing(h: u64, kind: u32, i: u32, what: u32) -> f32 {
+    let a: App = std.hot.box_take(h)
+    let n: u32 = 0
+    let r: f32 = -1.0
+    for e in a.w.ents {
+        if !e.on || e.k != kind { continue }
+        if n == i {
+            r = match what { 0 => e.x, 1 => e.y, 2 => e.st.to_f32(), _ => if a.w.sees(a.w.x, a.w.y, e.x, e.y) { 1.0 } else { 0.0 } }
+            break
+        }
+        n += 1
+    }
+    std.hot.box_put(h, move a)
+    r
+}
+@export("vd_warp")
+pub fn warp(h: u64, level: u32, x: f32, y: f32, dir: f32) {
+    let a: App = std.hot.box_take(h)
+    if level < 3 { a.w.build(level) }
+    a.w.go(PLAY)
+    if x > 0.0 {
+        a.w.x = x
+        a.w.y = y
+        a.w.bx = x
+        a.w.by = y
+        a.w.a = dir
+    }
+    std.hot.box_put(h, move a)
+}
+@export("vd_mode")
+pub fn mode(h: u64, m: u32, at: f32) {
+    let a: App = std.hot.box_take(h)
+    a.w.mode = m
+    a.w.mt = at
+    std.hot.box_put(h, move a)
+}

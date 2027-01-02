@@ -1,0 +1,172 @@
+/// A new maze every time: corridors, rooms, doors, hiding places and one boss's office.
+namespace doodles
+
+pub const FLOOR: u8 = 0
+pub const WALL: u8 = 1
+pub const POSTER: u8 = 2
+pub const SHELF: u8 = 3
+pub const RED: u8 = 4
+pub const DOOR: u8 = 5
+pub const LOCKED: u8 = 6
+pub const CRACKED: u8 = 7
+
+pub struct Maze {
+    pub n: i32
+    pub c: Vec<u8>
+    /// How far each door has slid open, 0 to 1.
+    pub open: Vec<f32>
+    pub seen: Vec<bool>
+    pub seed: u64
+}
+
+pub fn Maze.rnd(mut m: Maze) -> f32 {
+    m.seed = m.seed * 48271 % 2147483647
+    (m.seed % 100000).to_f32() / 100000.0
+}
+pub fn Maze.pick(mut m: Maze, n: i32) -> i32 {
+    let r = m.rnd()
+    std.num.min(n - 1, std.f32.floor(r * n.to_f32()).to_i32())
+}
+pub fn Maze.ix(m: Maze, x: i32, y: i32) -> u64 { (y * m.n + x).to_u64() }
+pub fn Maze.at(m: Maze, x: i32, y: i32) -> u8 {
+    if x < 0 || y < 0 || x >= m.n || y >= m.n { return WALL }
+    m.c[m.ix(x, y)]
+}
+fn Maze.set(mut m: Maze, x: i32, y: i32, v: u8) {
+    let i = m.ix(x, y)
+    m.c[i] = v
+}
+fn Maze.open_sides(m: Maze, x: i32, y: i32) -> i32 {
+    let k: i32 = 0
+    for d in 0i32..4 {
+        let v = m.at(x + dx4(d), y + dy4(d))
+        if v == FLOOR || v == DOOR || v == LOCKED { k += 1 }
+    }
+    k
+}
+pub fn dx4(d: i32) -> i32 { match d { 0 => 1, 2 => -1, _ => 0 } }
+pub fn dy4(d: i32) -> i32 { match d { 1 => 1, 3 => -1, _ => 0 } }
+
+/// Is this spot inside (or on the walls of) the boss's office?
+pub fn Maze.office(m: Maze, x: i32, y: i32) -> bool { x >= m.n - 7 && y >= m.n - 7 }
+
+pub fn carve(n: i32, seed: u64) -> Maze {
+    let cells = (n * n).to_u64()
+    let m = Maze { n: n, c: Vec.filled(cells, WALL), open: Vec.filled(cells, 0.0), seen: Vec.filled(cells, false), seed: seed % 2147483646 + 1 }
+    for i in 0..12 { let _ = m.rnd() }
+    // Walk and backtrack until every cell outside the office is joined up
+    let trail: Vec<i32> = [n + 1]
+    m.set(1, 1, FLOOR)
+    while trail.len() > 0 {
+        let here = trail[trail.len() - 1]
+        let x = here % n
+        let y = here / n
+        let from = m.pick(4)
+        let moved = false
+        for k in 0i32..4 {
+            let d = (from + k) % 4
+            let nx = x + dx4(d) * 2
+            let ny = y + dy4(d) * 2
+            if nx < 1 || ny < 1 || nx > n - 2 || ny > n - 2 || m.office(nx, ny) || m.at(nx, ny) == FLOOR { continue }
+            m.set(x + dx4(d), y + dy4(d), FLOOR)
+            m.set(nx, ny, FLOOR)
+            trail.push(ny * n + nx)
+            moved = true
+            break
+        }
+        if !moved { let _ = trail.pop() ?? 0 }
+    }
+    // Rooms
+    for _r in 0..(n / 4) {
+        let x = m.pick((n - 5) / 2) * 2 + 1
+        let y = m.pick((n - 5) / 2) * 2 + 1
+        if m.office(x + 3, y + 3) { continue }
+        for j in y..y + 3 {
+            for i in x..x + 3 { m.set(i, j, FLOOR) }
+        }
+    }
+    // Join up most dead ends so you can always run
+    for y in 1i32..n - 1 {
+        for x in 1i32..n - 1 {
+            if x % 2 == 0 || y % 2 == 0 || m.at(x, y) != FLOOR || m.office(x, y) || m.open_sides(x, y) != 1 || m.rnd() > 0.62 { continue }
+            let from = m.pick(4)
+            for k in 0i32..4 {
+                let d = (from + k) % 4
+                let wx = x + dx4(d)
+                let wy = y + dy4(d)
+                let nx = wx + dx4(d)
+                let ny = wy + dy4(d)
+                if nx < 1 || ny < 1 || nx > n - 2 || ny > n - 2 || m.office(nx, ny) || m.office(wx, wy) || m.at(wx, wy) != WALL || m.at(nx, ny) != FLOOR { continue }
+                m.set(wx, wy, FLOOR)
+                break
+            }
+        }
+    }
+    // The office, behind one locked door
+    for y in n - 6..n - 1 {
+        for x in n - 6..n - 1 { m.set(x, y, FLOOR) }
+    }
+    m.set(n - 7, n - 4, LOCKED)
+    move m
+}
+
+/// Steps from one cell to every other; -1 where you can't walk.
+pub fn Maze.steps(m: Maze, sx: i32, sy: i32, unlocked: bool) -> Vec<i32> {
+    let out: Vec<i32> = Vec.filled((m.n * m.n).to_u64(), -1)
+    if sx < 0 || sy < 0 || sx >= m.n || sy >= m.n { return out }
+    let line: Vec<i32> = [sy * m.n + sx]
+    out[m.ix(sx, sy)] = 0
+    let head: u64 = 0
+    while head < line.len() {
+        let h = line[head]
+        head += 1
+        let d0 = out[h.to_u64()]
+        for d in 0i32..4 {
+            let x = h % m.n + dx4(d)
+            let y = h / m.n + dy4(d)
+            let v = m.at(x, y)
+            if !(v == FLOOR || v == DOOR || v == LOCKED && unlocked) { continue }
+            let i = m.ix(x, y)
+            if out[i] < 0 {
+                out[i] = d0 + 1
+                line.push(y * m.n + x)
+            }
+        }
+    }
+    out
+}
+
+/// Turns leftover dead ends into hidden cupboards, hangs doors and posters.
+pub fn Maze.furnish(mut m: Maze, kx: i32, ky: i32) -> Vec<i32> {
+    let n = m.n
+    let secrets: Vec<i32> = []
+    for y in 1i32..n - 1 {
+        for x in 1i32..n - 1 {
+            if m.office(x, y) || x + y < 8 { continue }
+            if x % 2 == 1 && y % 2 == 1 {
+                if m.at(x, y) == FLOOR && m.open_sides(x, y) == 1 && !(x == kx && y == ky) && secrets.len() < 4 && !(x == n - 8 && y == n - 4) { secrets.push(y * n + x) }
+            } else if m.at(x, y) == FLOOR && (x + y) % 2 == 1 {
+                let ew = m.at(x - 1, y) == FLOOR && m.at(x + 1, y) == FLOOR && m.at(x, y - 1) == WALL && m.at(x, y + 1) == WALL
+                let ns = m.at(x, y - 1) == FLOOR && m.at(x, y + 1) == FLOOR && m.at(x - 1, y) == WALL && m.at(x + 1, y) == WALL
+                if (ew || ns) && m.rnd() < 0.13 { m.set(x, y, DOOR) }
+            }
+        }
+    }
+    // Seal them only now: sealing one early would make its neighbour look like a dead end too
+    for s in secrets {
+        for d in 0i32..4 {
+            let x = s % n + dx4(d)
+            let y = s / n + dy4(d)
+            if m.at(x, y) == FLOOR || m.at(x, y) == DOOR { m.set(x, y, CRACKED) }
+        }
+    }
+    for y in 0i32..n {
+        for x in 0i32..n {
+            if m.at(x, y) != WALL { continue }
+            if m.open_sides(x, y) == 0 { continue }
+            let r = m.rnd()
+            if r < 0.14 { m.set(x, y, POSTER) } else if r < 0.34 { m.set(x, y, SHELF) }
+        }
+    }
+    secrets
+}

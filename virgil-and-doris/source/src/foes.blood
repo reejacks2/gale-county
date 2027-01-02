@@ -1,0 +1,207 @@
+/// The squirrels and the toys they took.
+namespace doodles
+
+@derive(Copy)
+pub struct Fur { pub t: f32 = 0.0, pub ph: f32 = 0.0, pub run: f32 = 0.0, pub arm: f32 = 0.0, pub glide: bool = false, pub dizzy: bool = false, pub rank: u32 = 0, pub flash: bool = false }
+
+fn squirrel_parts(mut p: Pen, q: Fur) {
+    let base: u32 = match q.rank { 0 => 0x8a6a55, 1 => 0x7d7f8a, 2 => 0xa8502c, _ => 0x4d4450 }
+    let lit: u32 = match q.rank { 0 => 0xab8a70, 1 => 0xa3a6b3, 2 => 0xd0743f, _ => 0x75697c }
+    let belly: u32 = match q.rank { 2 => 0xffdcb0, 3 => 0xcbbfd6, _ => 0xe8d6bf }
+    let base = if q.flash { 0xffffff } else { base }
+    let bob = std.f32.abs(std.f32.sin(q.ph)) * 2.5 * q.run
+    let sway = std.f32.sin(q.t * 5.0) * 0.08
+    // The great curled tail
+    p.save()
+    p.move_by(-8.0, -7.0 - bob)
+    p.turn(sway + if q.glide { -0.9 } else { 0.0 })
+    p.begin()
+    p.m(0.0, 4.0)
+    p.c(-15.0, 7.0, -20.0, -6.0, -13.0, -19.0)
+    p.c(-10.0, -25.0, -15.0, -28.0, -19.0, -25.0)
+    p.cord(base, 13.0)
+    p.begin()
+    p.m(-4.0, 3.0)
+    p.c(-15.0, 4.0, -17.0, -7.0, -11.5, -18.0)
+    p.cord(lit, 5.0)
+    p.restore()
+    if q.glide {
+        // Skin sail between the paws
+        p.begin()
+        p.m(14.0, -17.0)
+        p.q(0.0, -2.0, -14.0, -6.0)
+        p.l(-11.0, -15.0)
+        p.close()
+        p.fill(belly, 1.0)
+    }
+    // Feet
+    let f = std.f32.sin(q.ph) * 6.0 * q.run
+    p.ell(-3.0 - f, -2.5, 6.0, 3.0, 0.0, base)
+    p.ell(4.0 + f, -2.5, 6.0, 3.0, 0.0, base)
+    // Body
+    p.ell(0.0, -12.0 - bob, 9.5, 11.5, 0.15, base)
+    p.ell(3.5, -11.0 - bob, 5.5, 8.5, 0.15, belly)
+    if q.rank == 3 {
+        // The Baron's cape
+        p.begin()
+        p.m(-2.0, -23.0 - bob)
+        p.q(-16.0, -14.0, -17.0 + sway * 40.0, -1.0)
+        p.l(-4.0, -3.0)
+        p.close()
+        p.fill(0xc4243b, 1.0)
+    }
+    // Arm
+    let a = -0.5 - q.arm * 2.2
+    p.seg(3.0, -16.0 - bob, 3.0 + std.f32.cos(a) * 10.0, -16.0 - bob + std.f32.sin(a) * 10.0 + 3.0, 4.5, base)
+    // Head
+    p.save()
+    p.move_by(5.0, -27.0 - bob)
+    p.begin()
+    p.m(-7.0, -5.0)
+    p.q(-9.0, -16.0, -4.5, -16.5)
+    p.q(-0.5, -13.0, 0.0, -6.0)
+    p.close()
+    p.fill(base, 1.0)
+    p.begin()
+    p.m(1.0, -6.0)
+    p.q(1.0, -15.0, 5.0, -15.5)
+    p.q(8.0, -11.0, 6.0, -4.0)
+    p.close()
+    p.fill(base, 1.0)
+    p.ell(0.0, 0.0, 10.0, 8.6, 0.0, base)
+    p.ell(7.0, 3.0, 5.6, 4.6, 0.1, belly)
+    if !p.ink {
+        // Bandit mask
+        p.begin()
+        p.m(-10.0, -3.0)
+        p.q(0.0, -7.5, 10.5, -3.5)
+        p.q(11.0, 1.0, 6.0, 1.5)
+        p.q(-2.0, 2.0, -10.0, 1.5)
+        p.close()
+        p.fill(0x241a24, 1.0)
+        if q.dizzy {
+            p.seg(0.5, -4.5, 5.0, -0.5, 1.5, 0xffffff)
+            p.seg(5.0, -4.5, 0.5, -0.5, 1.5, 0xffffff)
+        } else {
+            p.ell(3.5, -1.8, 3.2, 2.9, 0.0, 0xffe14d)
+            p.ell(4.6, -1.5, 1.4, 1.9, 0.0, 0x1b0f14)
+            p.seg(-0.5, -6.6, 7.0, -4.0, 2.2, 0x1b0f14)
+        }
+        p.ell(12.0, 1.6, 1.8, 1.5, 0.0, 0x2a1418)
+        p.rect(7.5, 6.0, 1.9, 3.2, 0xffffff)
+        p.rect(9.6, 6.0, 1.9, 3.0, 0xffffff)
+    }
+    if q.rank == 3 {
+        // Acorn-cap crown
+        p.begin()
+        p.m(-9.0, -7.0)
+        p.q(-8.0, -17.0, 1.0, -17.5)
+        p.q(10.0, -17.0, 10.0, -6.5)
+        p.close()
+        p.fill(0x8a5a24, 1.0)
+        p.seg(1.0, -17.0, 2.5, -22.0, 3.0, 0x6b4318)
+        p.rrect(-10.5, -9.0, 22.0, 4.5, 2.0, 0xffc933)
+    } else if q.rank == 1 || q.rank == 2 {
+        // Henchman's cap
+        p.begin()
+        p.m(-8.0, -6.0)
+        p.q(-6.0, -14.0, 2.0, -13.5)
+        p.q(8.0, -12.0, 8.0, -6.0)
+        p.l(14.0, -5.0)
+        p.close()
+        p.fill(if q.rank == 1 { 0x2f6f8f } else { 0x3a5a34 }, 1.0)
+    }
+    p.restore()
+}
+
+pub fn squirrel(mut p: Pen, x: f32, y: f32, s: f32, face: f32, q: Fur) {
+    p.save()
+    p.move_by(x, y)
+    p.scale(face * s, s)
+    p.line = 0x2a1620
+    p.lw = 4.0
+    p.ink = true
+    squirrel_parts(mut p, q)
+    p.ink = false
+    squirrel_parts(mut p, q)
+    p.line = 0x3a1f14
+    p.lw = 5.0
+    p.restore()
+}
+
+pub fn toy_name(k: u32) -> str {
+    match k { 0 => "Blue Fuzzy", 1 => "Floppy", _ => "The Big Husky" }
+}
+
+fn toy_parts(mut p: Pen, k: u32) {
+    if k == 0 {
+        // Blue fuzzy ball with a striped rope
+        p.begin()
+        p.m(8.0, -4.0)
+        p.q(17.0, 2.0, 21.0, -4.0)
+        p.cord(0xf4f1ea, 5.0)
+        if !p.ink {
+            p.seg(12.0, -2.4, 13.6, -0.4, 2.6, 0x23232b)
+            p.seg(17.0, -2.6, 18.4, -0.6, 2.6, 0x23232b)
+        }
+        p.fluff(0.0, -12.0, 12.0, 11.5, 15, 0.13, 0.0, 0x37a9dc)
+        if !p.ink {
+            p.fluff(-2.0, -16.0, 7.0, 5.0, 10, 0.13, 0.0, 0x7fd0f0)
+            p.curl(4.0, -9.0, 2.4, 1.0, 0x1a7cab)
+            p.curl(-4.0, -7.0, 2.4, 2.4, 0x1a7cab)
+        }
+    } else if k == 1 {
+        // Rust-coloured plush with long flat ears
+        p.ell(-9.0, -3.0, 7.0, 4.0, 0.0, 0x9c4f2b)
+        p.ell(9.0, -3.0, 7.0, 4.0, 0.0, 0x9c4f2b)
+        p.fluff(0.0, -9.0, 10.0, 9.0, 12, 0.07, 0.0, 0xb5622f)
+        p.ell(-9.0, -27.0, 4.4, 10.0, -0.7, 0x8c3f26)
+        p.ell(9.0, -27.0, 4.4, 10.0, 0.7, 0x8c3f26)
+        p.fluff(0.0, -21.0, 9.5, 8.5, 12, 0.07, 0.0, 0xc8753c)
+        if !p.ink {
+            p.ell(0.0, -17.5, 5.0, 3.8, 0.0, 0xf0bd86)
+            p.ell(-3.5, -23.0, 1.5, 1.8, 0.0, 0x1c1010)
+            p.ell(3.5, -23.0, 1.5, 1.8, 0.0, 0x1c1010)
+            p.ell(0.0, -19.0, 1.8, 1.3, 0.0, 0x40201a)
+        }
+    } else {
+        // The big plush husky
+        p.fluff(-27.0, -20.0, 5.0, 9.0, 8, 0.15, -0.3, 0x5a4c3e)
+        p.ell(-16.0, -4.0, 11.0, 5.0, 0.0, 0x4b3f35)
+        p.ell(24.0, -4.0, 12.0, 4.8, 0.0, 0x6d5a46)
+        p.fluff(0.0, -12.0, 25.0, 11.0, 18, 0.08, 0.0, 0x4b3f35)
+        p.begin()
+        p.m(12.0, -32.0)
+        p.l(10.0, -46.0)
+        p.l(22.0, -38.0)
+        p.close()
+        p.fill(0x4b3f35, 1.0)
+        p.fluff(20.0, -26.0, 12.0, 11.0, 13, 0.08, 0.0, 0x564839)
+        p.ell(28.0, -21.0, 8.0, 6.0, 0.1, 0xdcb888)
+        if !p.ink {
+            p.fluff(-4.0, -16.0, 16.0, 4.5, 13, 0.12, 0.0, 0x77614a)
+            p.begin()
+            p.m(13.5, -34.0)
+            p.l(12.5, -42.0)
+            p.l(19.0, -37.0)
+            p.close()
+            p.fill(0xe6cda4, 1.0)
+            p.ell(25.0, -28.0, 3.4, 3.0, 0.0, 0xe6cda4)
+            p.ell(25.4, -28.0, 2.1, 2.3, 0.0, 0x54b4ee)
+            p.ell(25.7, -28.0, 1.0, 1.3, 0.0, 0x10131a)
+            p.ell(35.0, -23.0, 2.5, 2.0, 0.0, 0x1a1212)
+        }
+    }
+}
+
+pub fn toy(mut p: Pen, k: u32, x: f32, y: f32, s: f32, rot: f32) {
+    p.save()
+    p.move_by(x, y)
+    p.turn(rot)
+    p.scale(s, s)
+    p.ink = true
+    toy_parts(mut p, k)
+    p.ink = false
+    toy_parts(mut p, k)
+    p.restore()
+}

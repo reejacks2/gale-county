@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Virgil &amp; Doris: Seize the Means of Fetch</title>
+<meta name="claude:search" content="A first-person maze game in the style of classic 1990s ray-cast shooters, with no guns: two goldendoodles, Virgil and Doris, bark and paw their way through Acorn Corp to free the toys and unionize the squirrels. Three floors of freshly generated mazes, bosses and secret walls. A cartoon satire written in the Blood programming language; plays with touch or keyboard and mouse.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#3a1716;color:#fbe9c6;color-scheme:light;font:20px "Lilita One","Arial Rounded MT Bold",sans-serif;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;outline:0}
+#note{position:fixed;inset:0;margin:0;display:grid;place-content:center;gap:14px;text-align:center;padding:24px}
+#note i{display:block;width:min(260px,70vw);height:14px;border-radius:9px;background:#54332c;overflow:hidden}
+#note b{display:block;height:100%;width:0;background:#ffc933}
+</style>
+</head>
+<body>
+<div id="note"><span id="say">Waking up the dogs</span><i><b id="got"></b></i></div>
+<canvas id="game" tabindex="0" role="application" aria-label="Virgil and Doris: Seize the Means of Fetch. W, A, S and D move, arrow keys turn, Space barks or attacks, C swaps dogs, M shows the map, P pauses."></canvas>
+<script>/*WASM*/</script>
+<script>
+/*PLAY*/
+{
+const cv = document.getElementById("game"), c = cv.getContext("2d", { alpha: false }), note = document.getElementById("note"), say = document.getElementById("say");
+const FONT = '"Lilita One","Arial Rounded MT Bold",sans-serif', SAVE = "virgil-doris-maze-v1";
+const mm = (q) => matchMedia(q).matches ? 1 : 0;
+const pic = document.createElement("canvas"), pc = pic.getContext("2d", { alpha: false });
+let e, app, buf, cap = 1 << 18, once = 0, mouse = 0, last = 0, ac, mix, songNow = 0, songNode, dead = false;
+let tex, texN, out = 0, outN = 0, img;
+const down = new Set(), clips = new Map(), takes = new Map();
+
+// Sound: Blood fills the samples, the browser plays them
+function samples(n, fill) {
+  const p = e.blood_alloc(n * 4, 16) >>> 0; if (!p) return null;
+  fill(p); const r = new Float32Array(e.memory.buffer, p, n).slice(); e.blood_free(p, n * 4); return r;
+}
+function clip(data, n) { const b = ac.createBuffer(1, n, 22050); b.copyToChannel(data.subarray(0, n), 0); return b; }
+function play(b, vol, loop, side = 0, rate = 1) {
+  const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = b; s.loop = loop; s.playbackRate.value = rate; g.gain.value = vol; s.connect(g);
+  if (side && ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = side; g.connect(p).connect(mix); } else g.connect(mix);
+  s.start(); return s;
+}
+const SAME = new Set([6, 10, 13, 16, 28]); // tunes keep their pitch; everything else varies a little so repeats don't grate
+const on = {
+  sound(v) {
+    if (!ac || ac.state !== "running") return;
+    const id = v % 100, loud = (Math.floor(v / 100) % 100) / 99, side = Math.floor(v / 10000) / 100 - 1, raw = takes.get(id); if (!raw) return;
+    if (!clips.has(id)) clips.set(id, clip(raw, raw.length));
+    play(clips.get(id), loud, false, side, SAME.has(id) ? 1 : 0.95 + Math.random() * 0.1);
+  },
+  music(id) {
+    if (!ac || ac.state !== "running" || id === songNow) return;
+    songNow = id; songNode?.stop(); songNode = null; if (!id) return;
+    const k = "m" + id;
+    if (!clips.has(k)) { const n = e.vd_song_len(id) >>> 0, d = samples(n, (p) => e.vd_song(id, p, n)); if (!d) return; clips.set(k, clip(d, n)); }
+    songNode = play(clips.get(k), 0.15, true);
+  },
+  keep(v) { try { localStorage.setItem(SAVE, v); } catch {} },
+  view(g, x, y, w, h) { g.imageSmoothingEnabled = true; g.drawImage(pic, x, y, w, h); },
+};
+function wake() {
+  try {
+    if (!ac) {
+      try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {} // so an iPhone's silent switch doesn't mute the game
+      ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+      mix = ac.createDynamicsCompressor(); mix.threshold.value = -9; mix.knee.value = 8; mix.ratio.value = 8; mix.attack.value = 0.002; mix.release.value = 0.12; mix.connect(ac.destination);
+    }
+    if (ac.state !== "running") ac.resume();
+  } catch {}
+}
+
+// Keys
+const MAP = { KeyW: 1, ArrowUp: 1, KeyS: 2, ArrowDown: 2, KeyA: 4, KeyD: 8, ArrowLeft: 16, ArrowRight: 32, KeyQ: 16, KeyE: 32, Space: 64 | 512, KeyX: 64, KeyC: 128, KeyP: 256, Escape: 256, Enter: 512, KeyM: 1024 };
+function keys() {
+  let k = mouse; const shift = down.has("ShiftLeft") || down.has("ShiftRight");
+  for (const d of down) k |= shift && d === "ArrowLeft" ? 4 : shift && d === "ArrowRight" ? 8 : MAP[d] | 0;
+  return k;
+}
+addEventListener("keydown", (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.key === "Shift") { down.add(ev.code); return; }
+  const k = MAP[ev.code]; if (!k) return;
+  ev.preventDefault(); wake(); down.add(ev.code); if (!ev.repeat) once |= k;
+});
+addEventListener("keyup", (ev) => down.delete(ev.code));
+
+// Fingers and mouse
+const ready = () => app !== undefined && !dead, locked = () => document.pointerLockElement === cv, playing = () => e.vd_peek(app, 0) === 3;
+cv.addEventListener("pointerdown", (ev) => {
+  if (!ready()) return; ev.preventDefault(); wake(); cv.focus({ preventScroll: true });
+  const m = ev.pointerType === "mouse"; if (locked()) { mouse = 64; once |= 64; return; }
+  e.vd_coarse(app, m ? 0 : 1);
+  try { cv.setPointerCapture(ev.pointerId); } catch {}
+  const live = playing();
+  e.vd_touch(app, ev.pointerId >>> 0, ev.offsetX, ev.offsetY, 0);
+  if (m && live && !e.vd_peek(app, 16)) { mouse = 64; once |= 64; try { cv.requestPointerLock()?.catch?.(() => {}); } catch {} }
+});
+cv.addEventListener("pointermove", (ev) => {
+  if (!ready()) return;
+  if (ev.pointerType === "mouse") { if (locked()) e.vd_look(app, ev.movementX * 0.0026); else if (ev.buttons) e.vd_look(app, ev.movementX * 0.005); return; }
+  for (const q of ev.getCoalescedEvents?.().slice(-1) ?? [ev]) e.vd_touch(app, ev.pointerId >>> 0, q.offsetX || ev.offsetX, q.offsetY || ev.offsetY, 1);
+});
+for (const n of ["pointerup", "pointercancel"]) cv.addEventListener(n, (ev) => { if (!ready()) return; ev.preventDefault(); if (ev.pointerType === "mouse") mouse = 0; wake(); e.vd_touch(app, ev.pointerId >>> 0, ev.offsetX, ev.offsetY, 2); });
+cv.addEventListener("contextmenu", (ev) => ev.preventDefault());
+cv.addEventListener("touchstart", (ev) => ev.preventDefault(), { passive: false });
+const hush = () => { down.clear(); mouse = 0; if (ready()) e.vd_quiet(app); };
+document.addEventListener("pointerlockchange", () => { if (!locked()) hush(); });
+addEventListener("blur", hush);
+document.addEventListener("visibilitychange", () => { if (document.hidden) { hush(); ac?.suspend(); } else ac?.resume(); });
+
+const grab = (n) => { const p = e.blood_alloc(n, 16) >>> 0; if (!p) throw new Error("out of memory"); return p; };
+function picture3d(w, h, d) {
+  const most = w < 600 ? 230000 : 330000, k = Math.min(d, Math.sqrt(most / (w * h))), W = Math.round(w * k), H = Math.round(h * k);
+  if (pic.width !== W || pic.height !== H || !out) { if (out) e.blood_free(out, outN * 4); outN = W * H; out = grab(outN * 4); pic.width = W; pic.height = H; img = pc.createImageData(W, H); }
+  e.vd_render(app, tex, texN, out, outN, W, H);
+  img.data.set(new Uint8ClampedArray(e.memory.buffer, out, outN * 4)); pc.putImageData(img, 0, 0);
+}
+function frame(dt) {
+  const w = cv.clientWidth, h = cv.clientHeight, d = Math.min(2, devicePixelRatio || 1);
+  if (!w || !h) return;
+  const pw = Math.round(w * d), ph = Math.round(h * d);
+  if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+  const need = e.vd_tick(app, dt, w, h, keys() | once) >>> 0; once = 0;
+  if (need > cap) { e.blood_free(buf, cap * 4); cap = need * 2; buf = grab(cap * 4); }
+  const pane = e.vd_pane(app); if (pane > 0) picture3d(w, pane, d);
+  if (locked() && !playing()) document.exitPointerLock();
+  const n = e.vd_read(app, buf, cap) >>> 0;
+  c.setTransform(d, 0, 0, d, 0, 0); c.globalAlpha = 1; c.lineCap = c.lineJoin = "round";
+  replay(c, new Float32Array(e.memory.buffer, buf, n), n, on, FONT);
+}
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now;
+  try { frame(dt); } catch (err) { dead = true; cv.hidden = true; note.style.display = ""; say.textContent = "The squirrels broke something. Reload to play again."; console.error(err); return; }
+  requestAnimationFrame(loop);
+}
+// Blood describes every wall and squirrel; this turns each one into pixels the 3D view can read
+async function paint() {
+  const count = e.vd_pictures(), step = e.vd_stride(), b = document.createElement("canvas"); b.width = b.height = 256;
+  const g = b.getContext("2d", { willReadFrequently: true });
+  texN = count * step; tex = grab(texN * 4);
+  for (let i = 0; i < count; i++) {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.clearRect(0, 0, 256, 256); g.lineCap = g.lineJoin = "round";
+    const n = e.vd_picture(i, buf, cap) >>> 0; replay(g, new Float32Array(e.memory.buffer, buf, n), n, on, FONT);
+    new Uint8ClampedArray(e.memory.buffer, tex + i * step * 4, 262144).set(g.getImageData(0, 0, 256, 256).data);
+    if (i % 8 === 7) { document.getElementById("got").style.width = (i + 1) / count * 100 + "%"; await new Promise((r) => setTimeout(r)); }
+  }
+  e.vd_shrink(tex, texN);
+  for (let id = 1; id < e.vd_sounds(); id++) { let len = 0; const d = samples(44100, (p) => { len = e.vd_sfx(id, p, 44100); }); if (d && len > 0) takes.set(id, d.slice(0, Math.ceil(len * 22050))); }
+}
+async function boot() {
+  const bytes = Uint8Array.from(atob(WASM), (x) => x.charCodeAt(0));
+  e = (await WebAssembly.instantiate(bytes, {})).instance.exports; e.__wasm_call_ctors?.();
+  buf = grab(cap * 4);
+  await Promise.race([document.fonts.load("40px 'Lilita One'").catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+  await paint();
+  let saved = 0; try { saved = Number(localStorage.getItem(SAVE)) >>> 0; } catch {}
+  app = e.vd_open(mm("(pointer:coarse)"), mm("(prefers-reduced-motion:reduce)"), saved, Date.now() >>> 0);
+  note.style.display = "none"; cv.focus({ preventScroll: true });
+  if (location.hash === "#robot") { self.game = { e, app, frame, on }; return; }
+  requestAnimationFrame(loop);
+}
+boot().catch((err) => { say.textContent = "This browser couldn't start the game. Try a newer one."; console.error(err); });
+}
+</script>
+</body>
+</html>

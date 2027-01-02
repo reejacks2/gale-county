@@ -1,0 +1,885 @@
+/// Two dogs against Acorn Corp.
+namespace doodles
+
+// Things in the maze
+pub const WORKER: u32 = 1
+pub const GUARD: u32 = 2
+pub const MANAGER: u32 = 3
+pub const BOSS: u32 = 4
+pub const NUT: u32 = 10
+pub const COIN: u32 = 11
+pub const BISCUIT: u32 = 20
+pub const STEAK: u32 = 21
+pub const PEANUT: u32 = 22
+pub const KEY: u32 = 23
+pub const PLAYTOY: u32 = 24
+pub const CAGE: u32 = 25
+pub const PRIZE: u32 = 26
+pub const PLANT: u32 = 30
+pub const LAMP: u32 = 31
+pub const PILE: u32 = 32
+pub const PUFF: u32 = 40
+pub const STAR: u32 = 41
+
+// States of mind
+pub const ASLEEP: u32 = 0
+pub const CHASE: u32 = 1
+pub const WIND: u32 = 2
+pub const OUCH: u32 = 3
+pub const UNION: u32 = 4
+pub const RUSH: u32 = 5
+
+// Screens
+pub const TITLE: u32 = 0
+pub const INTRO: u32 = 1
+pub const CARD: u32 = 2
+pub const PLAY: u32 = 3
+pub const WIN: u32 = 4
+pub const NAP: u32 = 5
+pub const ENDING: u32 = 6
+pub const PAUSE: u32 = 7
+
+// Keys
+pub const K_FWD: u32 = 1
+pub const K_BACK: u32 = 2
+pub const K_LEFT: u32 = 4
+pub const K_RIGHT: u32 = 8
+pub const K_TL: u32 = 16
+pub const K_TR: u32 = 32
+pub const K_ACT: u32 = 64
+pub const K_SWAP: u32 = 128
+pub const K_PAUSE: u32 = 256
+pub const K_GO: u32 = 512
+pub const K_MAP: u32 = 1024
+
+@derive(Copy)
+pub struct Ent { pub k: u32, pub x: f32, pub y: f32, pub vx: f32 = 0.0, pub vy: f32 = 0.0, pub z: f32 = 0.0, pub vz: f32 = 0.0, pub t: f32 = 0.0, pub hp: f32 = 1.0, pub st: u32 = 0, pub cool: f32 = 1.0, pub b: f32 = 0.0, pub on: bool = true, pub mine: bool = false, pub v: u32 = 0 }
+
+@derive(Copy)
+pub struct Touch { pub id: u32, pub x: f32, pub y: f32, pub sx: f32, pub sy: f32, pub role: u32 }
+
+pub struct World {
+    pub w: f32
+    pub h: f32
+    pub coarse: bool
+    pub calm: bool
+    pub muted: bool
+    pub mode: u32
+    pub mt: f32
+    pub t: f32
+    pub seed: u64
+    pub level: u32
+    pub open: u32
+    pub m: Maze
+    pub flow: Vec<i32>
+    pub flowt: f32
+    pub ents: Vec<Ent>
+    pub who: u32
+    pub x: f32
+    pub y: f32
+    pub a: f32
+    pub sx: f32
+    pub sy: f32
+    pub vf: f32
+    pub vs: f32
+    pub step: f32
+    pub pace: f32
+    pub health: f32
+    pub breath: f32
+    pub cool: f32
+    pub act: f32
+    pub hurt: f32
+    pub flash: f32
+    pub shake: f32
+    pub swapt: f32
+    pub key: bool
+    pub fight: bool
+    pub toys: u32
+    pub toys_all: u32
+    pub union: u32
+    pub union_all: u32
+    pub posters: u32
+    pub bis: u32
+    pub bx: f32
+    pub by: f32
+    pub bface: f32
+    pub bph: f32
+    pub bcool: f32
+    pub bhop: f32
+    pub say: u32
+    pub sayt: f32
+    pub quiet: f32
+    pub note: u32
+    pub notet: f32
+    pub keys: u32
+    pub was: u32
+    pub latch: u32
+    pub look: f32
+    pub touches: Vec<Touch>
+    pub tapped: u32
+    pub map: bool
+    pub sfx: Vec<u32>
+    pub save: bool
+}
+
+pub fn World.fresh(seed: u64) -> World {
+    World {
+        w: 400.0, h: 700.0, coarse: true, calm: false, muted: false, mode: TITLE, mt: 0.0, t: 0.0, seed: seed, level: 0, open: 0,
+        m: carve(13, 7), flow: [], flowt: 0.0, ents: [], who: DORIS, x: 1.5, y: 1.5, a: 0.0, sx: 1.5, sy: 1.5, vf: 0.0, vs: 0.0, step: 0.0, pace: 0.0,
+        health: 100.0, breath: 100.0, cool: 0.0, act: 0.0, hurt: 0.0, flash: 0.0, shake: 0.0, swapt: 0.0, key: false, fight: false, toys: 0, toys_all: 0, union: 0, union_all: 0,
+        posters: 0, bis: 0, bx: 1.5, by: 1.5, bface: 1.0, bph: 0.0, bcool: 0.0, bhop: 0.0, say: 0, sayt: 0.0, quiet: 0.0, note: 0, notet: 0.0,
+        keys: 0, was: 0, latch: 0, look: 0.0, touches: [], tapped: 0, map: true, sfx: [], save: false
+    }
+}
+pub fn World.go(mut w: World, m: u32) {
+    w.mode = m
+    w.mt = 0.0
+}
+/// A sound heard head-on. Packed as id, then loudness and direction.
+fn World.noise(mut w: World, id: u32) { w.sfx.push(id + 9900 + 1000000) }
+/// A sound from somewhere in the maze: quieter with distance, and off to its own side.
+fn World.noise_at(mut w: World, id: u32, x: f32, y: f32) {
+    let d = std.f32.hypot(x - w.x, y - w.y)
+    let loud = 99.0 / (1.0 + d * d * 0.045) * (if d > 1.0 && !w.sees(w.x, w.y, x, y) { 0.55 } else { 1.0 })
+    if loud < 4.0 { return }
+    let side = if d < 0.2 { 0.0 } else { std.f32.sin(turn_to(w.a, std.f32.atan2(y - w.y, x - w.x))) * 0.75 * std.f32.min(1.0, d) }
+    w.sfx.push(id + loud.to_u32() * 100 + (100.0 + side * 100.0).to_u32() * 10000)
+}
+pub fn World.press(w: World, k: u32) -> bool { w.keys & k != 0 && w.was & k == 0 }
+pub fn World.held(w: World, k: u32) -> bool { w.keys & k != 0 }
+fn World.tell(mut w: World, n: u32) {
+    w.note = n
+    w.notet = 2.8
+}
+/// Doris talks. Anything she says while barking is a speech.
+fn World.talk(mut w: World, k: u32, force: bool) {
+    if w.quiet > 0.0 && !force { return }
+    w.say = k
+    w.sayt = 2.0
+    w.quiet = 4.5
+}
+
+fn cell(v: f32) -> i32 { std.f32.floor(v).to_i32() }
+
+pub fn boss_hp(level: u32) -> f32 { match level { 0 => 18.0, 1 => 28.0, _ => 40.0 } }
+pub fn foe(k: u32) -> bool { k >= WORKER && k <= BOSS }
+
+pub fn World.build(mut w: World, level: u32) {
+    w.level = level
+    w.seed = w.seed * 48271 % 2147483647 + 1
+    let n: i32 = match level { 0 => 17, 1 => 21, _ => 25 }
+    let m = carve(n, w.seed)
+    let d = m.steps(1, 1, false)
+    // The key waits at the far end of the maze
+    let far: i32 = 0
+    let kx: i32 = 1
+    let ky: i32 = 1
+    for y in 1i32..n - 1 {
+        for x in 1i32..n - 1 {
+            if x % 2 == 1 && y % 2 == 1 && d[m.ix(x, y)] > far && !m.office(x, y) {
+                far = d[m.ix(x, y)]
+                kx = x
+                ky = y
+            }
+        }
+    }
+    let secrets = m.furnish(kx, ky)
+    w.ents.clear()
+    w.toys = 0
+    w.toys_all = 0
+    w.union = 0
+    w.union_all = 0
+    w.posters = 0
+    w.bis = 0
+    w.key = false
+    w.ents.push(Ent { k: KEY, x: kx.to_f32() + 0.5, y: ky.to_f32() + 0.5 })
+    for s in secrets {
+        let x = (s % n).to_f32() + 0.5
+        let y = (s / n).to_f32() + 0.5
+        w.ents.push(Ent { k: PLAYTOY, x: x + 0.15, y: y, v: w.toys_all % 4 })
+        w.ents.push(Ent { k: STEAK, x: x - 0.2, y: y + 0.15 })
+        w.toys_all += 1
+    }
+    // Scatter staff and snacks along the corridors, each spot used once
+    let spots: Vec<i32> = []
+    let reach = m.steps(1, 1, false)
+    for y in 1i32..n - 1 {
+        for x in 1i32..n - 1 {
+            if m.at(x, y) == FLOOR && reach[m.ix(x, y)] > 2 && !m.office(x, y) && !(x == kx && y == ky) { spots.push(y * n + x) }
+        }
+    }
+    let staff: i32 = match level { 0 => 8, 1 => 13, _ => 19 }
+    let want: [i32; 8] = [staff, 6, 3 + level.to_i32(), 3 + level.to_i32(), 8, 5, 6, 0]
+    for kind in 0..7 {
+        for i in 0..want[kind] {
+            if spots.len() == 0 { break }
+            let j = m.pick(spots.len().to_i32()).to_u64()
+            let s = spots[j]
+            let x = s % n
+            let y = s / n
+            if kind == 0 && reach[m.ix(x, y)] < 6 { continue }
+            let last = spots.pop() ?? s
+            if j < spots.len() { spots[j] = last }
+            let fx = x.to_f32() + 0.5
+            let fy = y.to_f32() + 0.5
+            if kind == 0 {
+                let r = m.rnd()
+                let k: u32 = if level == 0 { if r < 0.75 { WORKER } else { GUARD } } else if r < 0.42 { WORKER } else if r < 0.7 { GUARD } else { MANAGER }
+                w.ents.push(Ent { k: k, x: fx, y: fy, hp: match k { WORKER => 2.0, GUARD => 4.0, _ => 3.0 }, t: m.rnd() * 5.0 })
+                w.union_all += 1
+            } else {
+                let k: u32 = match kind { 1 => BISCUIT, 2 => STEAK, 3 => PEANUT, 4 => LAMP, 5 => PLAYTOY, _ => if i % 2 == 0 { PLANT } else { PILE } }
+                let off: f32 = if k == PLANT || k == PILE { 0.3 } else { 0.0 }
+                w.ents.push(Ent { k: k, x: fx + off, y: fy + off, v: i.to_u32() % 4 })
+                if k == PLAYTOY { w.toys_all += 1 }
+            }
+        }
+    }
+    let nf = n.to_f32()
+    w.ents.push(Ent { k: BOSS, x: nf - 2.5, y: nf - 3.5, hp: boss_hp(level) })
+    w.ents.push(Ent { k: CAGE, x: nf - 1.5, y: nf - 3.5, v: level })
+    w.ents.push(Ent { k: LAMP, x: nf - 4.5, y: nf - 2.5 })
+    w.ents.push(Ent { k: LAMP, x: nf - 4.5, y: nf - 4.5 })
+    w.ents.push(Ent { k: STEAK, x: nf - 5.5, y: nf - 5.5 })
+    w.ents.push(Ent { k: PEANUT, x: nf - 5.5, y: nf - 1.5 })
+    w.ents.push(Ent { k: PILE, x: nf - 1.4, y: nf - 1.4 })
+    w.ents.push(Ent { k: PILE, x: nf - 1.4, y: nf - 5.6 })
+    w.sx = 1.5
+    w.sy = 1.5
+    w.a = if m.at(2, 1) == FLOOR || m.at(2, 1) == DOOR { 0.0 } else { std.f32.HALF_PI }
+    w.m = move m
+    w.who = DORIS
+    w.fight = false
+    w.wake_up()
+    w.note = 1
+    w.notet = 4.0
+    w.quiet = 3.0
+}
+
+/// Back to the start with full health. Anyone who joined the union stays joined.
+pub fn World.wake_up(mut w: World) {
+    w.x = w.sx
+    w.y = w.sy
+    w.bx = w.sx
+    w.by = w.sy
+    w.health = 100.0
+    w.breath = 100.0
+    w.hurt = 0.0
+    w.vf = 0.0
+    w.vs = 0.0
+    w.fight = false
+    w.flowt = 0.0
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if e.k == NUT || e.k == COIN { e.on = false }
+        if foe(e.k) && e.st != UNION { e.st = ASLEEP }
+        w.ents[i] = e
+    }
+}
+
+// Getting about
+
+pub fn World.wall_at(w: World, x: i32, y: i32) -> bool {
+    let v = w.m.at(x, y)
+    if v == FLOOR { return false }
+    if v == DOOR || v == LOCKED { return w.m.open[w.m.ix(x, y)] < 0.7 }
+    true
+}
+fn World.room_for(w: World, x: f32, y: f32, r: f32) -> bool {
+    !(w.wall_at(cell(x - r), cell(y - r)) || w.wall_at(cell(x + r), cell(y - r)) || w.wall_at(cell(x - r), cell(y + r)) || w.wall_at(cell(x + r), cell(y + r)))
+}
+pub fn World.sees(w: World, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let d = std.f32.hypot(x1 - x0, y1 - y0)
+    let n = (d / 0.11).to_i32() + 1
+    for i in 1i32..n {
+        let f = i.to_f32() / n.to_f32()
+        if w.wall_at(cell(x0 + (x1 - x0) * f), cell(y0 + (y1 - y0) * f)) { return false }
+    }
+    true
+}
+fn turn_to(a: f32, b: f32) -> f32 {
+    let d = std.f32.rem_euclid(b - a + std.f32.PI, std.f32.TAU) - std.f32.PI
+    d
+}
+
+fn World.slide(w: World, x: f32, y: f32, dx: f32, dy: f32, r: f32) -> (f32, f32) {
+    let nx = if w.room_for(x + dx, y, r) { x + dx } else { x }
+    let ny = if w.room_for(nx, y + dy, r) { y + dy } else { y }
+    (nx, ny)
+}
+
+fn World.burst(mut w: World, x: f32, y: f32, z: f32, n: u64, k: u32) {
+    for i in 0..n {
+        let a = i.to_f32() * 2.4 + w.t
+        w.ents.push(Ent { k: k, x: x, y: y, z: z, vx: std.f32.cos(a) * 1.3, vy: std.f32.sin(a) * 1.3, vz: 1.2 + w.m.rnd() * 1.4 })
+    }
+}
+
+fn World.ow(mut w: World, n: f32) {
+    if w.mode != PLAY { return }
+    w.health -= n
+    w.hurt = 1.0
+    w.shake = 1.0
+    w.noise(if w.who == DORIS { 7 } else { 26 })
+    if w.health < 32.0 && w.health > 0.0 { w.talk(30, false) }
+    if w.health <= 0.0 {
+        w.health = 0.0
+        w.go(NAP)
+        w.noise(28)
+    }
+}
+
+/// A squirrel takes a hit: enough of them and it quits its job.
+fn World.hit(mut w: World, i: u64, dmg: f32, away: f32) {
+    let e = w.ents[i]
+    if !e.on || e.st == UNION { return }
+    e.hp -= dmg
+    if e.k != BOSS || e.st != RUSH { e.st = OUCH }
+    e.b = if e.k == BOSS { 0.16 } else { 0.34 }
+    let (nx, ny) = w.slide(e.x, e.y, std.f32.cos(away) * 0.14 * dmg, std.f32.sin(away) * 0.14 * dmg, 0.25)
+    e.x = nx
+    e.y = ny
+    w.burst(e.x, e.y, 0.4, 3, STAR)
+    w.noise_at(if e.k == BOSS { 12 } else { 8 }, e.x, e.y)
+    if e.hp <= 0.0 {
+        if e.k == BOSS {
+            e.on = false
+            w.burst(e.x, e.y, 0.4, 14, COIN + 30)
+            w.burst(e.x, e.y, 0.3, 10, PUFF)
+            w.noise(9)
+            w.fight = false
+            w.tell(4 + w.level)
+            w.talk(31, true)
+            for j in 0..w.ents.len() {
+                let o = w.ents[j]
+                if o.k == CAGE {
+                    o.k = PRIZE
+                    o.t = 0.0
+                    o.x -= 0.5
+                }
+                if o.k == NUT || o.k == COIN { o.on = false }
+                if foe(o.k) && o.k != BOSS && o.st != UNION && w.m.office(cell(o.x), cell(o.y)) {
+                    o.st = UNION
+                }
+                if j != i { w.ents[j] = o }
+            }
+        } else {
+            e.st = UNION
+            e.t = 0.0
+            w.union += 1
+            w.noise_at(21, e.x, e.y)
+            w.burst(e.x, e.y, 0.5, 5, STAR)
+            if w.union % 3 == 1 { w.talk(32 + w.union / 3 % 3, false) }
+        }
+    }
+    w.ents[i] = e
+}
+
+fn World.bark(mut w: World) {
+    if w.breath < 11.0 {
+        w.noise(15)
+        w.cool = 0.3
+        w.talk(36, false)
+        return
+    }
+    w.breath -= 11.0
+    w.cool = 0.3
+    w.act = 1.0
+    w.flash = 1.0
+    let word = w.m.pick(5)
+    w.noise(if word == 0 { 25 } else if word < 3 { 24 } else { 4 })
+    w.talk(1 + w.m.pick(12).to_u32(), false)
+    // The nearest squirrel in earshot hears her out
+    let best: f32 = 10.0
+    let who: u64 = 99999
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.on { continue }
+        let d = std.f32.hypot(e.x - w.x, e.y - w.y)
+        let off = std.f32.abs(turn_to(w.a, std.f32.atan2(e.y - w.y, e.x - w.x)))
+        if (e.k == NUT || e.k == COIN) && !e.mine && d < 3.2 && off < 0.45 {
+            w.send_back(i)
+            continue
+        }
+        if !foe(e.k) || e.st == UNION || d > best { continue }
+        let wide = 0.1 + std.f32.atan2(if e.k == BOSS { 0.6 } else { 0.38 }, std.f32.max(d, 0.3))
+        if off < wide && w.sees(w.x, w.y, e.x, e.y) {
+            best = d
+            who = i
+        }
+    }
+    if who < 99999 {
+        w.hit(who, if best < 3.0 { 1.3 } else { 1.0 }, w.a)
+    } else {
+        // Or she corrects a poster
+        let c = std.f32.cos(w.a)
+        let s = std.f32.sin(w.a)
+        for i in 1i32..50 {
+            let px = cell(w.x + c * i.to_f32() * 0.12)
+            let py = cell(w.y + s * i.to_f32() * 0.12)
+            if w.m.at(px, py) == POSTER {
+                w.redo(px, py)
+                break
+            }
+            if w.wall_at(px, py) { break }
+        }
+    }
+    // Everyone nearby hears a bark
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if foe(e.k) && e.k != BOSS && e.st == ASLEEP && std.f32.hypot(e.x - w.x, e.y - w.y) < 5.5 {
+            e.st = CHASE
+            w.ents[i] = e
+        }
+    }
+}
+fn World.redo(mut w: World, x: i32, y: i32) {
+    let i = w.m.ix(x, y)
+    w.m.c[i] = RED
+    w.posters += 1
+    w.noise(6)
+    if w.posters % 2 == 1 { w.talk(37, false) }
+}
+fn World.send_back(mut w: World, i: u64) {
+    let e = w.ents[i]
+    e.mine = true
+    e.vx = std.f32.cos(w.a) * 7.5
+    e.vy = std.f32.sin(w.a) * 7.5
+    e.t = 0.0
+    w.ents[i] = e
+}
+
+fn World.slam(mut w: World) {
+    w.cool = 0.5
+    w.act = 1.0
+    w.shake = 0.5
+    w.noise(3)
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.on { continue }
+        let d = std.f32.hypot(e.x - w.x, e.y - w.y)
+        let dir = std.f32.atan2(e.y - w.y, e.x - w.x)
+        let off = std.f32.abs(turn_to(w.a, dir))
+        if (e.k == NUT || e.k == COIN) && !e.mine && d < 1.9 && off < 0.9 {
+            w.send_back(i)
+        } else if foe(e.k) && d < 1.75 && (off < 0.85 || d < 0.6) && w.sees(w.x, w.y, e.x, e.y) {
+            w.hit(i, 3.4, dir)
+        }
+    }
+    for k in 1i32..9 {
+        let px = cell(w.x + std.f32.cos(w.a) * k.to_f32() * 0.15)
+        let py = cell(w.y + std.f32.sin(w.a) * k.to_f32() * 0.15)
+        let v = w.m.at(px, py)
+        if v == CRACKED {
+            let i = w.m.ix(px, py)
+            w.m.c[i] = FLOOR
+            w.noise(9)
+            w.shake = 1.0
+            w.burst(px.to_f32() + 0.5, py.to_f32() + 0.5, 0.4, 12, PUFF)
+            w.tell(8)
+            w.talk(38, false)
+            w.flowt = 0.0
+            break
+        }
+        if v == POSTER {
+            w.redo(px, py)
+            break
+        }
+        if w.wall_at(px, py) { break }
+    }
+}
+
+fn World.me(mut w: World, dt: f32, fwd: f32, side: f32, turn: f32) {
+    w.cool -= dt
+    w.act = std.f32.max(0.0, w.act - dt * (if w.who == DORIS { 4.2 } else { 2.6 }))
+    w.flash = std.f32.max(0.0, w.flash - dt * 6.0)
+    w.hurt = std.f32.max(0.0, w.hurt - dt * 2.2)
+    w.shake = std.f32.max(0.0, w.shake - dt * 3.5)
+    w.swapt = std.f32.max(0.0, w.swapt - dt * 3.6)
+    w.breath = std.f32.min(100.0, w.breath + dt * (if w.who == DORIS { 20.0 } else { 34.0 }))
+    w.a = std.f32.rem_euclid(w.a + turn * dt * 2.7 + w.look, std.f32.TAU)
+    w.look = 0.0
+    let top: f32 = if w.who == DORIS { 3.5 } else { 2.9 }
+    let k = std.f32.min(1.0, dt * 11.0)
+    w.vf += (fwd * top - w.vf) * k
+    w.vs += (side * top * 0.85 - w.vs) * k
+    let c = std.f32.cos(w.a)
+    let s = std.f32.sin(w.a)
+    let (nx, ny) = w.slide(w.x, w.y, (c * w.vf - s * w.vs) * dt, (s * w.vf + c * w.vs) * dt, 0.24)
+    w.step += std.f32.hypot(nx - w.x, ny - w.y) * (if w.who == DORIS { 7.5 } else { 5.0 })
+    w.x = nx
+    w.y = ny
+    let pace = std.f32.floor(w.step / std.f32.PI)
+    if pace != w.pace {
+        w.pace = pace
+        w.noise(if w.who == DORIS { 19 } else { 29 })
+    }
+    if w.press(K_SWAP) && w.swapt <= 0.0 {
+        w.who = 1 - w.who
+        w.swapt = 1.0
+        w.cool = 0.15
+        w.noise(11)
+        if w.who == DORIS { w.talk(39, true) } else { w.talk(40, true) }
+    }
+    if w.held(K_ACT) && w.cool <= 0.0 && w.swapt < 0.5 {
+        if w.who == DORIS { w.bark() } else { w.slam() }
+    }
+    // See the sights
+    for j in -1i32..2 {
+        for i in -1i32..2 {
+            let x = cell(w.x) + i
+            let y = cell(w.y) + j
+            if x >= 0 && y >= 0 && x < w.m.n && y < w.m.n {
+                let q = w.m.ix(x, y)
+                w.m.seen[q] = true
+            }
+        }
+    }
+    for d in 0i32..2 {
+        let cx = cell(w.x)
+        let cy = cell(w.y)
+        loop (r: i32 = 1) {
+            let x = cx + (if d == 0 { std.f32.signum(c).to_i32() * r } else { 0 })
+            let y = cy + (if d == 1 { std.f32.signum(s).to_i32() * r } else { 0 })
+            if r > 6 || x < 1 || y < 1 || x > w.m.n - 2 || y > w.m.n - 2 || w.wall_at(x, y) { break }
+            let q = w.m.ix(x, y)
+            w.m.seen[q] = true
+            continue(r + 1)
+        }
+    }
+}
+
+fn World.doors(mut w: World, dt: f32) {
+    let n = w.m.n
+    for y in 1i32..n - 1 {
+        for x in 1i32..n - 1 {
+            let v = w.m.at(x, y)
+            if v != DOOR && v != LOCKED { continue }
+            let i = w.m.ix(x, y)
+            let fx = x.to_f32() + 0.5
+            let fy = y.to_f32() + 0.5
+            let d = std.f32.hypot(w.x - fx, w.y - fy)
+            let near = d < 1.35 || std.f32.hypot(w.bx - fx, w.by - fy) < 0.9
+            if v == LOCKED {
+                if d < 1.25 && !w.key && w.notet <= 0.0 {
+                    w.tell(3)
+                    w.noise_at(27, fx, fy)
+                }
+                near = near && w.key
+                if w.m.open[i] > 0.0 { near = !w.fight || w.m.open[i] < 1.0 && d < 0.8 }
+            } else if !near {
+                for e in w.ents {
+                    if foe(e.k) && e.st == CHASE && std.f32.hypot(e.x - fx, e.y - fy) < 0.95 { near = true }
+                }
+            }
+            let o = w.m.open[i]
+            if near && o == 0.0 { w.noise_at(1, fx, fy) }
+            let go = if near { o + dt * 2.6 } else { o - dt * 1.3 }
+            // Never close on a tail
+            if !near && d < 0.9 { go = o }
+            w.m.open[i] = std.f32.clamp(go, 0.0, 1.0)
+        }
+    }
+}
+
+fn World.pal(mut w: World, dt: f32) {
+    w.bcool -= dt
+    w.bhop = std.f32.max(0.0, w.bhop - dt * 3.0)
+    let tx = w.x + std.f32.cos(w.a + 0.5) * 1.75
+    let ty = w.y + std.f32.sin(w.a + 0.5) * 1.75
+    if !w.room_for(tx, ty, 0.2) || !w.sees(w.x, w.y, tx, ty) {
+        // No room alongside: fall in behind, out of the way
+        tx = w.x - std.f32.cos(w.a) * 0.7
+        ty = w.y - std.f32.sin(w.a) * 0.7
+    }
+    // Help with whoever is closest
+    let best: f32 = 4.2
+    let who: u64 = 99999
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !foe(e.k) || !e.on || e.st == UNION || e.st == ASLEEP { continue }
+        let d = std.f32.hypot(e.x - w.bx, e.y - w.by)
+        if d < best && w.sees(w.bx, w.by, e.x, e.y) {
+            best = d
+            who = i
+        }
+    }
+    let speed: f32 = 3.3
+    if who < 99999 {
+        let e = w.ents[who]
+        tx = e.x
+        ty = e.y
+        let reach: f32 = if w.who == VIRGIL { 2.2 } else { 0.85 }
+        if best < reach {
+            tx = w.bx
+            ty = w.by
+            if w.bcool <= 0.0 {
+                w.bcool = if w.who == VIRGIL { 1.3 } else { 1.5 }
+                w.bhop = 1.0
+                w.noise_at(if w.who == VIRGIL { 24 } else { 3 }, w.bx, w.by)
+                w.hit(who, if w.who == VIRGIL { 0.6 } else { 1.1 }, std.f32.atan2(e.y - w.by, e.x - w.bx))
+            }
+        }
+    }
+    if !w.sees(w.bx, w.by, tx, ty) {
+        let (gx, gy) = w.toward(w.bx, w.by)
+        tx = gx
+        ty = gy
+        speed = 4.4
+    }
+    let d = std.f32.hypot(tx - w.bx, ty - w.by)
+    if std.f32.hypot(w.x - w.bx, w.y - w.by) > 9.0 {
+        w.bx = w.x
+        w.by = w.y
+    } else if d > 0.12 {
+        let go = std.f32.min(speed * dt, d)
+        let (nx, ny) = w.slide(w.bx, w.by, (tx - w.bx) / d * go, (ty - w.by) / d * go, 0.16)
+        let across = (nx - w.bx) * -std.f32.sin(w.a) + (ny - w.by) * std.f32.cos(w.a)
+        if std.f32.abs(across) > 0.002 { w.bface = std.f32.signum(across) }
+        w.bph += std.f32.hypot(nx - w.bx, ny - w.by) * 9.0
+        w.bx = nx
+        w.by = ny
+    }
+}
+
+/// The next cell on the shortest way to the player.
+fn World.toward(w: World, x: f32, y: f32) -> (f32, f32) {
+    let cx = cell(x)
+    let cy = cell(y)
+    if w.flow.len() == 0 { return (x, y) }
+    let best = w.flow[w.m.ix(cx, cy)]
+    let gx = x
+    let gy = y
+    if best < 0 { return (x, y) }
+    for d in 0i32..4 {
+        let nx = cx + dx4(d)
+        let ny = cy + dy4(d)
+        if nx < 0 || ny < 0 || nx >= w.m.n || ny >= w.m.n { continue }
+        let v = w.flow[w.m.ix(nx, ny)]
+        if v >= 0 && v < best {
+            best = v
+            gx = nx.to_f32() + 0.5
+            gy = ny.to_f32() + 0.5
+        }
+    }
+    (gx, gy)
+}
+
+fn World.shoot(mut w: World, e: Ent, k: u32, off: f32, v: f32) {
+    let a = std.f32.atan2(w.y - e.y, w.x - e.x) + off
+    w.ents.push(Ent { k: k, x: e.x + std.f32.cos(a) * 0.3, y: e.y + std.f32.sin(a) * 0.3, z: if e.k == BOSS { 0.55 } else { 0.42 }, vx: std.f32.cos(a) * v, vy: std.f32.sin(a) * v })
+}
+
+fn World.mind(mut w: World, mut e: Ent, dt: f32) {
+    let d = std.f32.hypot(w.x - e.x, w.y - e.y)
+    e.cool -= dt
+    let boss = e.k == BOSS
+    if e.st == ASLEEP {
+        if boss {
+            if w.m.office(cell(w.x - 0.3), cell(w.y)) && w.x > w.m.n.to_f32() - 6.0 {
+                e.st = CHASE
+                e.cool = 1.4
+                w.fight = true
+                w.tell(9 + w.level)
+                w.talk(41, true)
+                w.noise_at(22, e.x, e.y)
+            }
+        } else if d < 7.5 && w.sees(e.x, e.y, w.x, w.y) {
+            e.st = CHASE
+            e.cool = 0.5 + w.m.rnd() * 0.7
+            w.noise_at(20, e.x, e.y)
+        }
+        return
+    }
+    if e.st == OUCH {
+        e.b -= dt
+        if e.b <= 0.0 { e.st = CHASE }
+        return
+    }
+    if e.st == RUSH {
+        e.b -= dt
+        let (nx, ny) = w.slide(e.x, e.y, e.vx * dt, e.vy * dt, 0.3)
+        if nx == e.x && ny == e.y { e.b = 0.0 }
+        e.x = nx
+        e.y = ny
+        if d < 0.75 && e.hp > 0.0 {
+            w.ow(22.0)
+            e.b = 0.0
+        }
+        if e.b <= 0.0 {
+            e.st = CHASE
+            e.cool = 1.0
+        }
+        return
+    }
+    if e.st == WIND {
+        e.b -= dt
+        if e.b > 0.0 { return }
+        e.st = CHASE
+        if boss {
+            let turn = e.v % 4
+            e.v += 1
+            e.cool = match w.level { 0 => 1.5, 1 => 1.15, _ => 0.9 }
+            if turn == 2 {
+                e.st = RUSH
+                e.b = 0.95
+                w.noise_at(22, e.x, e.y)
+                let a = std.f32.atan2(w.y - e.y, w.x - e.x)
+                e.vx = std.f32.cos(a) * 5.0
+                e.vy = std.f32.sin(a) * 5.0
+                return
+            }
+            let n: i32 = 3 + w.level.to_i32()
+            for i in 0i32..n { w.shoot(e, if i % 2 == 0 { COIN } else { NUT }, (i.to_f32() - (n - 1).to_f32() * 0.5) * 0.24, 3.9) }
+            w.noise_at(17, e.x, e.y)
+            if w.level > 0 && turn == 3 {
+                let nf = w.m.n.to_f32()
+                let live: u32 = 0
+                for o in w.ents {
+                    if foe(o.k) && o.k != BOSS && o.st != UNION && w.m.office(cell(o.x), cell(o.y)) { live += 1 }
+                }
+                if live < 2 {
+                    w.ents.push(Ent { k: WORKER, x: nf - 1.5, y: nf - 1.5, hp: 2.0, st: CHASE })
+                    w.union_all += 1
+                }
+            }
+        } else if e.k == GUARD {
+            if d < 1.15 { w.ow(13.0) }
+            e.cool = 0.9
+        } else {
+            w.shoot(e, if e.k == MANAGER { COIN } else { NUT }, 0.0, if e.k == MANAGER { 5.2 } else { 4.1 })
+            w.noise_at(17, e.x, e.y)
+            e.cool = if e.k == MANAGER { 1.5 } else { 2.0 }
+        }
+        return
+    }
+    // Chasing
+    let clear = d < 8.0 && w.sees(e.x, e.y, w.x, w.y)
+    let reach: f32 = if e.k == GUARD { 0.95 } else { 5.5 }
+    if clear && d < reach && e.cool <= 0.0 {
+        e.st = WIND
+        e.b = if boss { 0.6 } else if e.k == GUARD { 0.28 } else { 0.48 }
+        return
+    }
+    let hold: f32 = if e.k == GUARD { 0.7 } else if boss { 1.5 } else { 2.4 }
+    if clear && d < hold { return }
+    let (tx, ty) = if clear { (w.x, w.y) } else { w.toward(e.x, e.y) }
+    let td = std.f32.hypot(tx - e.x, ty - e.y)
+    if td < 0.04 { return }
+    let v: f32 = match e.k { GUARD => 2.15, MANAGER => 1.5, BOSS => 1.25, _ => 1.35 }
+    let (nx, ny) = w.slide(e.x, e.y, (tx - e.x) / td * v * dt, (ty - e.y) / td * v * dt, 0.22)
+    e.x = nx
+    e.y = ny
+    // Stay out of the boss's office unless called in
+    if !boss && w.m.office(cell(nx), cell(ny)) && !w.fight { e.st = ASLEEP }
+}
+
+fn World.things(mut w: World, dt: f32) {
+    for i in 0..w.ents.len() {
+        let e = w.ents[i]
+        if !e.on { continue }
+        e.t += dt
+        let d = std.f32.hypot(w.x - e.x, w.y - e.y)
+        if foe(e.k) {
+            if e.st != UNION { w.mind(mut e, dt) }
+        } else if e.k == NUT || e.k == COIN {
+            e.x += e.vx * dt
+            e.y += e.vy * dt
+            if w.wall_at(cell(e.x), cell(e.y)) || e.t > 4.0 {
+                e.on = false
+                w.ents.push(Ent { k: PUFF, x: e.x - e.vx * dt * 2.0, y: e.y - e.vy * dt * 2.0, z: e.z, vz: 0.3 })
+            } else if e.mine {
+                for j in 0..w.ents.len() {
+                    let o = w.ents[j]
+                    if foe(o.k) && o.on && o.st != UNION && std.f32.hypot(o.x - e.x, o.y - e.y) < (if o.k == BOSS { 0.6 } else { 0.42 }) {
+                        e.on = false
+                        w.hit(j, 2.0, std.f32.atan2(e.vy, e.vx))
+                        break
+                    }
+                }
+            } else if d < 0.34 {
+                e.on = false
+                w.ow(if e.k == COIN { 13.0 } else { 10.0 })
+            }
+        } else if e.k >= PUFF {
+            e.x += e.vx * dt
+            e.y += e.vy * dt
+            e.z += e.vz * dt
+            e.vz -= dt * (if e.k == PUFF { 0.6 } else { 5.0 })
+            if e.t > 0.6 || e.z < 0.0 { e.on = false }
+        } else if d < 0.55 {
+            match e.k {
+                BISCUIT => {
+                    e.on = false
+                    w.bis += 1
+                    w.health = std.f32.min(100.0, w.health + 4.0)
+                    w.noise(5)
+                }
+                STEAK => {
+                    if w.health < 99.0 {
+                        e.on = false
+                        w.health = std.f32.min(100.0, w.health + 30.0)
+                        w.noise(10)
+                        w.tell(12)
+                    }
+                }
+                PEANUT => {
+                    if w.breath < 92.0 || w.health < 99.0 {
+                        e.on = false
+                        w.breath = 100.0
+                        w.health = std.f32.min(100.0, w.health + 12.0)
+                        w.noise(10)
+                        w.tell(13)
+                    }
+                }
+                KEY => {
+                    e.on = false
+                    w.key = true
+                    w.noise(6)
+                    w.tell(2)
+                    w.talk(42, true)
+                }
+                PLAYTOY => {
+                    e.on = false
+                    w.toys += 1
+                    w.noise(6)
+                    w.tell(7)
+                }
+                PRIZE => {
+                    if e.t > 0.9 {
+                        e.on = false
+                        w.noise(13)
+                        w.open = std.num.max(w.open, std.num.min(3, w.level + 1))
+                        w.save = true
+                        w.go(WIN)
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Keep what happened to this squirrel during its own turn
+        w.ents[i] = e
+    }
+    if w.ents.len() > 260 {
+        let keep: Vec<Ent> = []
+        for e in w.ents {
+            if e.on { keep.push(e) }
+        }
+        w.ents = move keep
+    }
+}
+
+pub fn World.play(mut w: World, dt: f32, fwd: f32, side: f32, turn: f32) {
+    w.sayt -= dt
+    w.quiet -= dt
+    w.notet -= dt
+    w.flowt -= dt
+    if w.flowt <= 0.0 {
+        w.flowt = 0.22
+        w.flow = w.m.steps(cell(w.x), cell(w.y), w.key)
+    }
+    w.me(dt, fwd, side, turn)
+    w.doors(dt)
+    w.pal(dt)
+    w.things(dt)
+}

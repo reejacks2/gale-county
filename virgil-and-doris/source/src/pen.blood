@@ -1,0 +1,200 @@
+/// A drawing pen that writes commands into one list. The page replays the list on a canvas.
+namespace doodles
+
+pub struct Pen {
+    pub b: Vec<f32>
+    /// While true, every shape is drawn as its outline only.
+    pub ink: bool
+    pub line: u32
+    pub lw: f32
+}
+
+pub fn Pen.fresh() -> Pen { Pen { b: [], ink: false, line: 0x3a1f14, lw: 5.0 } }
+
+fn Pen.op(mut p: Pen, k: f32) { p.b.push(k) }
+fn Pen.v2(mut p: Pen, a: f32, b: f32) {
+    p.b.push(a)
+    p.b.push(b)
+}
+fn Pen.v4(mut p: Pen, a: f32, b: f32, c: f32, d: f32) {
+    p.v2(a, b)
+    p.v2(c, d)
+}
+fn Pen.ink_col(mut p: Pen, c: u32) { p.b.push(c.to_f32()) }
+
+pub fn Pen.begin(mut p: Pen) { p.op(1.0) }
+pub fn Pen.m(mut p: Pen, x: f32, y: f32) {
+    p.op(2.0)
+    p.v2(x, y)
+}
+pub fn Pen.l(mut p: Pen, x: f32, y: f32) {
+    p.op(3.0)
+    p.v2(x, y)
+}
+pub fn Pen.q(mut p: Pen, cx: f32, cy: f32, x: f32, y: f32) {
+    p.op(4.0)
+    p.v4(cx, cy, x, y)
+}
+pub fn Pen.c(mut p: Pen, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+    p.op(5.0)
+    p.v4(a, b, c, d)
+    p.v2(x, y)
+}
+pub fn Pen.arc(mut p: Pen, x: f32, y: f32, rx: f32, ry: f32, rot: f32, a0: f32, a1: f32) {
+    p.op(6.0)
+    p.v4(x, y, rx, ry)
+    p.v2(rot, a0)
+    p.b.push(a1)
+}
+pub fn Pen.close(mut p: Pen) { p.op(7.0) }
+/// Fills the path, or outlines it while inking.
+pub fn Pen.fill(mut p: Pen, col: u32, a: f32) {
+    if p.ink {
+        let w = p.lw
+        let c = p.line
+        p.stroke(c, 1.0, w)
+        return
+    }
+    p.op(8.0)
+    p.ink_col(col)
+    p.b.push(a)
+}
+pub fn Pen.stroke(mut p: Pen, col: u32, a: f32, w: f32) {
+    p.op(9.0)
+    p.ink_col(col)
+    p.v2(a, w)
+}
+pub fn Pen.box_path(mut p: Pen, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    p.op(10.0)
+    p.v4(x, y, w, h)
+    p.b.push(r)
+}
+pub fn Pen.save(mut p: Pen) { p.op(11.0) }
+pub fn Pen.restore(mut p: Pen) { p.op(12.0) }
+pub fn Pen.move_by(mut p: Pen, x: f32, y: f32) {
+    p.op(13.0)
+    p.v2(x, y)
+}
+pub fn Pen.scale(mut p: Pen, x: f32, y: f32) {
+    p.op(14.0)
+    p.v2(x, y)
+}
+pub fn Pen.turn(mut p: Pen, a: f32) {
+    p.op(15.0)
+    p.b.push(a)
+}
+/// align: 0 left, 1 centre, 2 right. Text fits inside `maxw` when it is above zero.
+pub fn Pen.text(mut p: Pen, s: str, x: f32, y: f32, size: f32, align: f32, col: u32, edge: u32, ew: f32, maxw: f32) {
+    p.op(16.0)
+    p.v4(x, y, size, align)
+    p.ink_col(col)
+    p.ink_col(edge)
+    p.v2(ew, maxw)
+    p.b.push(s.len().to_f32())
+    for i in 0..s.len() { p.b.push(s.byte(i).to_f32()) }
+}
+/// Fills the path with a two-colour blend from one point to another.
+pub fn Pen.blend(mut p: Pen, x0: f32, y0: f32, x1: f32, y1: f32, c0: u32, c1: u32) {
+    p.op(17.0)
+    p.v4(x0, y0, x1, y1)
+    p.ink_col(c0)
+    p.ink_col(c1)
+}
+pub fn Pen.glow(mut p: Pen, x: f32, y: f32, r: f32, col: u32, a: f32) {
+    p.op(18.0)
+    p.v4(x, y, r, a)
+    p.ink_col(col)
+}
+pub fn Pen.clip(mut p: Pen) { p.op(19.0) }
+pub fn Pen.sound(mut p: Pen, id: u32) {
+    p.op(20.0)
+    p.ink_col(id)
+}
+pub fn Pen.music(mut p: Pen, id: u32) {
+    p.op(21.0)
+    p.ink_col(id)
+}
+pub fn Pen.keep(mut p: Pen, v: u32) {
+    p.op(22.0)
+    p.ink_col(v)
+}
+pub fn Pen.fade(mut p: Pen, a: f32) {
+    p.op(23.0)
+    p.b.push(a)
+}
+
+// Shapes
+
+pub fn Pen.rect(mut p: Pen, x: f32, y: f32, w: f32, h: f32, col: u32) {
+    p.begin()
+    p.box_path(x, y, w, h, 0.0)
+    p.fill(col, 1.0)
+}
+pub fn Pen.rrect(mut p: Pen, x: f32, y: f32, w: f32, h: f32, r: f32, col: u32) {
+    p.begin()
+    p.box_path(x, y, w, h, r)
+    p.fill(col, 1.0)
+}
+pub fn Pen.ell(mut p: Pen, x: f32, y: f32, rx: f32, ry: f32, rot: f32, col: u32) {
+    p.begin()
+    p.arc(x, y, rx, ry, rot, 0.0, std.f32.TAU)
+    p.fill(col, 1.0)
+}
+pub fn Pen.tint(mut p: Pen, x: f32, y: f32, rx: f32, ry: f32, col: u32, a: f32) {
+    p.begin()
+    p.arc(x, y, rx, ry, 0.0, 0.0, std.f32.TAU)
+    p.fill(col, a)
+}
+pub fn Pen.seg(mut p: Pen, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, col: u32) {
+    p.begin()
+    p.m(x0, y0)
+    p.l(x1, y1)
+    p.cord(col, w)
+}
+/// Strokes the path as a round cord; outlined while inking.
+pub fn Pen.cord(mut p: Pen, col: u32, w: f32) {
+    if p.ink {
+        let e = p.lw
+        let c = p.line
+        p.stroke(c, 1.0, w + e)
+    } else {
+        p.stroke(col, 1.0, w)
+    }
+}
+/// A woolly oval: `n` curls round the rim, each standing out by `amp`.
+pub fn Pen.fluff(mut p: Pen, x: f32, y: f32, rx: f32, ry: f32, n: u64, amp: f32, rot: f32, col: u32) {
+    let step = std.f32.TAU / n.to_f32()
+    let (sr, cr) = std.f32.sin_cos(rot)
+    p.begin()
+    for i in 0..n + 1 {
+        let a = i.to_f32() * step
+        let ex = std.f32.cos(a) * rx
+        let ey = std.f32.sin(a) * ry
+        let px = x + ex * cr - ey * sr
+        let py = y + ex * sr + ey * cr
+        if i == 0 {
+            p.m(px, py)
+        } else {
+            let b = a - step * 0.5
+            let k = 1.0 + amp * (1.0 + 0.35 * std.f32.sin(i.to_f32() * 2.4)) + step * step * 0.25
+            let qx = std.f32.cos(b) * (rx + std.f32.min(rx, ry) * (k - 1.0) * 2.0)
+            let qy = std.f32.sin(b) * (ry + std.f32.min(rx, ry) * (k - 1.0) * 2.0)
+            p.q(x + qx * cr - qy * sr, y + qx * sr + qy * cr, px, py)
+        }
+    }
+    p.close()
+    p.fill(col, 1.0)
+}
+
+/// A small curl of wool.
+pub fn Pen.curl(mut p: Pen, x: f32, y: f32, r: f32, a: f32, col: u32) {
+    if p.ink { return }
+    p.begin()
+    p.arc(x, y, r, r, 0.0, a, a + 3.6)
+    p.stroke(col, 0.75, 1.1)
+}
+/// Shows the 3D picture inside a rectangle.
+pub fn Pen.window(mut p: Pen, x: f32, y: f32, w: f32, h: f32) {
+    p.op(24.0)
+    p.v4(x, y, w, h)
+}
